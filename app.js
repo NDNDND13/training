@@ -1,0 +1,500 @@
+// Start der App: Katalog und Store laden, Route bestimmen, zeichnen, Klicks an store.dispatch weitergeben.
+
+import { createStore, indexedDbAdapter } from './shell/store.js';
+import { loadCatalog } from './shell/catalog.js';
+import { now, newId } from './shell/clock.js';
+import { actions } from './domain/actions.js';
+import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, BACKUP_ROUTE, PLANS_ROUTE, TRAINING_ROUTE } from './domain/ui-state.js';
+import { prefill, nextSetNo, entryState } from './domain/entry.js';
+import { runningTraining } from './domain/training.js';
+import { suggestion } from './domain/progress.js';
+import { findExercise, hasWeight, exerciseSettings } from './domain/exercises.js';
+import { parseKg } from './ui/format.js';
+import { renderApp, renderBlocked } from './ui/render.js';
+import { syncStage, stopStage, toggleStageFrame } from './ui/pictogram.js';
+import { syncTimer } from './ui/timer.js';
+import { createWakeLock } from './shell/wakelock.js';
+import { shareOrDownload, pickFileText } from './shell/backup-file.js';
+import { makeBackup, backupFileName, parseBackup } from './domain/backup.js';
+
+// Dauer der Bestätigung nach „Satz fertig ✓“.
+const TOAST_MS = 1500;
+const TOAST_HINT_MS = 3500;
+
+const root = document.getElementById('app');
+let store = null;
+let catalog = [];
+
+// Scrollposition je Route (AD-15).
+const scrollByRoute = new Map();
+let renderedRoute = null;
+const wake = createWakeLock();
+
+function render() {
+  const { data, ui, saveFailed } = store.getState();
+  if (renderedRoute !== null) scrollByRoute.set(renderedRoute, window.scrollY);
+  root.innerHTML = renderApp({ data, ui, saveFailed, catalog, now: now() });
+  if (location.hash !== ui.route) history.replaceState(null, '', ui.route);
+  window.scrollTo(0, scrollByRoute.get(ui.route) ?? 0);
+  renderedRoute = ui.route;
+  focusNameField();
+  syncStage(root, catalog); // Piktogramm-Animation nur auf der Erfassung (eigenes Element)
+  syncTimer(root, now); // Timer-Ziffern zählen in ihrem eigenen Element
+  // „Bleibt an“ wirkt, solange ein Training läuft (AD-9).
+  wake.set(runningTraining(data) && data.settings.wakeMode === 'on' ? 'on' : 'auto');
+}
+
+// Das Namens-Blatt bekommt sofort den Fokus, damit die Tastatur erscheint.
+function focusNameField() {
+  const field = root.querySelector('#plan-name, #note-field');
+  if (field && document.activeElement !== field) {
+    try {
+      field.focus({ preventScroll: true });
+    } catch {
+      field.focus();
+    }
+  }
+}
+
+function requestPersistentStorage() {
+  try {
+    const p = navigator.storage && navigator.storage.persist && navigator.storage.persist();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {
+    // Ergebnis und Fehler werden bewusst ignoriert (AD-9).
+  }
+}
+
+// Navigieren immer mit den aktuellen Daten normalisiert (fehlender Plan → Pläne-Seite).
+// Die Erfassung wird über ui.openEntry geöffnet, damit der Entwurf vorbelegt ist.
+function navigate(route) {
+  const normalized = normalizeRoute(route, store.getState().data);
+  const parsed = parseRoute(normalized);
+  if (parsed.screen === 'entry') return openEntry(parsed.exerciseId);
+  return store.dispatch('ui.navigate', { route: normalized });
+}
+
+// Erfassung öffnen bzw. den nächsten Satz vorbelegen (prefill ist die einzige Vorbelegung, AD-5).
+function openEntry(exerciseId) {
+  const { data, ui } = store.getState();
+  const setNo = nextSetNo(data, exerciseId);
+  return store.dispatch('ui.openEntry', { exerciseId, setNo, prefill: prefill(data, ui, exerciseId, setNo) });
+}
+
+// „Satz fertig ✓“: saveSet → Bestätigung → nächsten Satz vorbelegen → nach 1,5 s Bestätigung schließen.
+// Während die Bestätigung offen ist, wird der Knopf ignoriert (AD-15).
+let saving = false;
+let toastTimer = null;
+async function saveCurrentSet() {
+  const { data, ui } = store.getState();
+  if (saving || (ui.overlay && ui.overlay.kind === 'toast')) return;
+  const draft = ui.entry;
+  const parsed = parseRoute(ui.route);
+  if (!draft || parsed.screen !== 'entry' || draft.exerciseId !== parsed.exerciseId) return;
+  const { training, goal, setNo, allDone } = entryState(data, draft.exerciseId, catalog, draft);
+  if (!training || allDone || draft.setNo !== setNo) return;
+  const weighted = hasWeight(findExercise(catalog, draft.exerciseId));
+  if (weighted && draft.weight === null) return;
+  const set = {
+    weight: weighted ? draft.weight : null,
+    reps: goal.mode === 'secs' ? null : draft.reps,
+    secs: goal.mode === 'secs' ? draft.secs : null,
+  };
+  saving = true;
+  try {
+    const ok = await store.dispatch('saveSet', { id: newId(), trainingId: training.id, exerciseId: draft.exerciseId, setNo, ...set });
+    if (!ok) return;
+    // Nach dem Satz mit der Nummer der Ziel-Sätze: Vorschlag fürs nächste Mal (AD-14).
+    const hint = setNo === goal.sets ? suggestion(store.getState().data, training.id, draft.exerciseId, catalog) : null;
+    await store.dispatch('ui.showToast', { setNo, ...set, suggestion: hint });
+    await openEntry(draft.exerciseId);
+    // Pause startet automatisch, außer nach dem letzten Ziel-Satz (Story 2.4).
+    const after = store.getState();
+    if (!entryState(after.data, draft.exerciseId, catalog, after.ui.entry).allDone) await store.dispatch('ui.startTimer', { kind: 'pause' });
+    else await store.dispatch('ui.stopTimer');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      const overlay = store.getState().ui.overlay;
+      if (overlay && overlay.kind === 'toast') store.dispatch('ui.closeOverlay').catch(console.error);
+    }, hint ? TOAST_HINT_MS : TOAST_MS);
+  } finally {
+    saving = false;
+  }
+}
+
+// Namens-Blatt bestätigen: Wert erst jetzt lesen (ungesteuertes Feld, AD-15).
+let submitting = false;
+async function submitPlanName(kind) {
+  if (submitting) return; // Doppeltipp legt keinen zweiten Plan an.
+  const field = root.querySelector('#plan-name');
+  const name = field ? field.value.trim() : '';
+  if (!name) {
+    await store.dispatch('ui.flagNameError');
+    return;
+  }
+  submitting = true;
+  try {
+    const planKind = kind === 'home' ? 'home' : 'studio';
+    const id = newId();
+    const ok = await store.dispatch('createPlan', { id, kind: planKind, name });
+    if (ok) await navigate(planKind === 'studio' ? planRoute(id) : homeEditRoute(id));
+  } finally {
+    submitting = false;
+  }
+}
+
+// Plan-Karte: Training starten (ID aus der Schale) und Checkliste öffnen. Doppeltipp startet nichts doppelt.
+let starting = false;
+async function startTraining(planId) {
+  if (starting) return;
+  starting = true;
+  try {
+    const ok = await store.dispatch('startTraining', { id: newId(), planId });
+    if (ok) await navigate(TRAINING_ROUTE);
+  } finally {
+    starting = false;
+  }
+}
+
+// Auto-Ende prüfen (AD-12), dann die Route mit den aktuellen Daten prüfen:
+// Checkliste oder Erfassung ohne laufendes Training führen zum Start.
+async function reconcileAndCheckRoute(preferredRoute) {
+  await store.dispatch('reconcileTrainings');
+  const { data, ui } = store.getState();
+  const route = normalizeRoute(preferredRoute ?? ui.route, data);
+  if (route !== ui.route) await store.dispatch('ui.navigate', { route });
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState !== 'visible') {
+    stopStage();
+    return;
+  }
+  reconcileAndCheckRoute().catch(console.error);
+}
+
+// Leiter der offenen Übung (AD-13); +/− bekommt sie als Argument.
+function ladderOf(exerciseId) {
+  return exerciseSettings(store.getState().data, catalog, exerciseId).ladder;
+}
+
+function adjustWeight(args) {
+  const entry = store.getState().ui.entry;
+  if (!entry) return false;
+  return store.dispatch('ui.adjustWeight', { dir: Number(args.dir), ladder: ladderOf(entry.exerciseId) });
+}
+
+// „OK“ der Zifferntastatur: gültiger Wert → Stufe lernen (addLadderStep) und ins Feld; sonst Rand gestrichelt.
+async function keypadOk() {
+  const { ui } = store.getState();
+  const o = ui.overlay;
+  if (!o || o.kind !== 'keypad') return;
+  // Einmal auf 0,25 kg runden (wie die Gewichtsleiter, AD-13); 0 kg ist ungültig.
+  const parsed = parseKg(o.buffer);
+  const weight = parsed === null ? null : Math.round(parsed * 4) / 4;
+  if (weight === null || weight <= 0) {
+    await store.dispatch('ui.flagKeypadError');
+    return;
+  }
+  if (o.target === 'ladder' && o.exerciseId) {
+    await store.dispatch('addLadderStep', { exerciseId: o.exerciseId, weight });
+    await store.dispatch('ui.closeOverlay');
+    return;
+  }
+  if (o.target === 'entry-weight' && ui.entry) {
+    await store.dispatch('addLadderStep', { exerciseId: ui.entry.exerciseId, weight });
+    await store.dispatch('ui.setWeight', { weight });
+    await store.dispatch('ui.closeOverlay');
+  }
+}
+
+// Timer-Knopf: Halteübung (Modus Sekunden) zählt von der Ziel-Zeit herunter, sonst Pause hoch.
+function startTimerManually() {
+  const { data, ui } = store.getState();
+  if (!ui.entry) return false;
+  const { goal } = entryState(data, ui.entry.exerciseId, catalog);
+  if (goal.mode === 'secs') return store.dispatch('ui.startTimer', { kind: 'hold', durationSecs: goal.target });
+  return store.dispatch('ui.startTimer', { kind: 'pause' });
+}
+
+// Gespeicherte Kachel antippen: Blatt „Satz x ändern“ mit den Werten aus dem laufenden Training.
+function openEditSet(args) {
+  const { data, ui } = store.getState();
+  if (!ui.entry) return false;
+  const n = Number(args.setNo);
+  const { training } = entryState(data, ui.entry.exerciseId, catalog, ui.entry);
+  const set = training ? training.sets.filter((x) => x.exerciseId === ui.entry.exerciseId)[n - 1] : null;
+  if (!set) return false;
+  return store.dispatch('ui.openEditSet', {
+    setId: set.id,
+    setNo: n,
+    weighted: set.weight !== null,
+    mode: set.secs !== null ? 'secs' : 'reps',
+    weight: set.weight,
+    reps: set.reps,
+    secs: set.secs,
+  });
+}
+
+async function saveEditSet() {
+  const { data, ui } = store.getState();
+  const o = ui.overlay;
+  const training = runningTraining(data);
+  if (!o || o.sheet !== 'edit-set' || !training) return;
+  const ok = await store.dispatch('updateSet', { trainingId: training.id, setId: o.setId, weight: o.weight, reps: o.reps, secs: o.secs });
+  if (ok) await store.dispatch('ui.closeAll');
+}
+
+// Bestätigungsdialog öffnen: sicherer Knopf an der Tipp-Position (Doppeltipp-Schutz).
+function openDialog(args, event) {
+  const h = window.innerHeight || 800;
+  const y = event && typeof event.clientY === 'number' && event.clientY > 0 ? event.clientY : h / 2;
+  const flip = y > h / 2;
+  const anchorY = Math.min(Math.max(y, 60), h - 60);
+  const params = {};
+  for (const [k, v] of Object.entries(args)) params[k] = /^\d+$/.test(v) && !k.endsWith('Id') ? Number(v) : v;
+  return store.dispatch('ui.openDialog', { ...params, anchorY, flip });
+}
+
+// Zerstörende Wahl im Dialog; je Dialog eine Funktion (spätere Stories ergänzen CONFIRMS).
+const CONFIRMS = {
+  async 'replace-data'() {
+    const text = pendingBackupText;
+    pendingBackupText = null;
+    await store.dispatch('ui.closeAll');
+    if (!text) return;
+    const ok = await store.dispatch('replaceData', { text });
+    if (ok) {
+      await store.dispatch('ui.resetTraining');
+      await reconcileAndCheckRoute(BACKUP_ROUTE);
+      await store.dispatch('ui.openSheet', { sheet: 'message', title: 'Sicherung geladen', text: 'Ihre Daten wurden aus der Sicherung übernommen.' });
+    }
+  },
+  async 'remove-step'(o) {
+    await store.dispatch('removeLadderStep', { exerciseId: o.exerciseId, weight: Number(o.weight) });
+    await store.dispatch('ui.closeAll');
+  },
+  async 'remove-exercise'(o) {
+    await store.dispatch('removePlanExercise', { planId: o.planId, exerciseId: o.exerciseId });
+    await store.dispatch('ui.closeAll');
+  },
+  async 'delete-plan'(o) {
+    const ok = await store.dispatch('deletePlan', { planId: o.planId });
+    await store.dispatch('ui.closeAll');
+    if (ok) await navigate(PLANS_ROUTE);
+  },
+  async 'end-training'() {
+    const training = runningTraining(store.getState().data);
+    await store.dispatch('ui.closeAll');
+    if (!training) return;
+    const ok = await store.dispatch('endTraining', { trainingId: training.id });
+    if (!ok) return;
+    await store.dispatch('ui.resetTraining');
+    await navigate(balanceRoute(training.id));
+  },
+  async 'delete-set'(o) {
+    const { data, ui } = store.getState();
+    const training = runningTraining(data);
+    if (!training) return;
+    const ok = await store.dispatch('deleteSet', { trainingId: training.id, setId: o.setId });
+    await store.dispatch('ui.closeAll');
+    if (ok) {
+      await store.dispatch('ui.clearPlanned');
+      if (ui.entry) await openEntry(ui.entry.exerciseId);
+    }
+  },
+};
+
+async function confirmDialog() {
+  const o = store.getState().ui.overlay;
+  if (!o || o.kind !== 'dialog' || !Object.hasOwn(CONFIRMS, o.dialog)) return;
+  await CONFIRMS[o.dialog](o);
+}
+
+// Geräte-Notiz speichern: Feld erst jetzt lesen (AD-15).
+async function submitNote() {
+  const o = store.getState().ui.overlay;
+  if (!o || o.sheet !== 'note') return;
+  const field = root.querySelector('#note-field');
+  const ok = await store.dispatch('setNote', { exerciseId: o.exerciseId, note: field ? field.value : '' });
+  if (ok) await store.dispatch('ui.closeAll');
+}
+
+// Umbenennen: Feld erst jetzt lesen (AD-15); leer → Rand gestrichelt.
+async function submitRename() {
+  const o = store.getState().ui.overlay;
+  if (!o || o.sheet !== 'rename') return;
+  const field = root.querySelector('#plan-name');
+  const name = field ? field.value.trim() : '';
+  if (!name) return store.dispatch('ui.flagNameError');
+  const ok = await store.dispatch('renamePlan', { planId: o.planId, name });
+  if (ok) await store.dispatch('ui.closeAll');
+}
+
+// Blatt „Ziel“ mit den aktuellen Einstellungen öffnen bzw. speichern.
+function openGoal(args) {
+  const { sets, target, mode } = exerciseSettings(store.getState().data, catalog, args.exerciseId);
+  return store.dispatch('ui.openSheet', { sheet: 'goal', exerciseId: args.exerciseId, sets, target, mode });
+}
+
+async function saveGoal() {
+  const o = store.getState().ui.overlay;
+  if (!o || o.sheet !== 'goal') return;
+  const ok = await store.dispatch('setGoal', { exerciseId: o.exerciseId, sets: o.sets, target: o.target, mode: o.mode });
+  if (ok) await store.dispatch('ui.closeAll');
+}
+
+// Übungs-Einstellungen: Ziel direkt ändern (gilt sofort, Grenzen wie im Blatt „Ziel“).
+function adjustGoalDirect(args) {
+  const s = exerciseSettings(store.getState().data, catalog, args.exerciseId);
+  const dir = Math.sign(Number(args.delta));
+  if (args.field === 'sets') return store.dispatch('setGoal', { exerciseId: args.exerciseId, sets: Math.min(5, Math.max(1, s.sets + dir)) });
+  const [min, max, step] = s.mode === 'secs' ? [5, 600, 5] : [1, 30, 1];
+  return store.dispatch('setGoal', { exerciseId: args.exerciseId, target: Math.min(max, Math.max(min, s.target + dir * step)) });
+}
+
+// „Gemessen in“: Wechsel setzt das Ziel auf 10 Wdh. bzw. 60 Sek.
+function setMode(args) {
+  const s = exerciseSettings(store.getState().data, catalog, args.exerciseId);
+  if (s.mode === args.mode) return false;
+  return store.dispatch('setGoal', { exerciseId: args.exerciseId, mode: args.mode, target: args.mode === 'secs' ? 60 : 10 });
+}
+
+// „Jetzt sichern“ (AD-9): Datei synchron im Klick erzeugen, dann sofort teilen bzw. herunterladen.
+// lastBackupAt nur bei Erfolg; Abbrechen setzt nichts.
+let backingUp = false;
+function saveBackup() {
+  if (backingUp) return Promise.resolve(false);
+  const t = now();
+  const text = JSON.stringify(makeBackup(store.getState().data, t), null, 1);
+  backingUp = true;
+  return shareOrDownload(text, backupFileName(t))
+    .then((result) => {
+      if (result === 'shared' || result === 'downloaded') return store.dispatch('markBackedUp');
+      if (result === 'failed') {
+        return store.dispatch('ui.openSheet', { sheet: 'message', title: 'Nicht gesichert', text: 'Das Sichern hat nicht geklappt. Bitte versuchen Sie es noch einmal.' });
+      }
+      return false;
+    })
+    .finally(() => {
+      backingUp = false;
+    });
+}
+
+// „Sicherung laden“: Datei wählen, prüfen, dann Rückfrage „Daten ersetzen?“ an der Tipp-Position.
+let pendingBackupText = null;
+async function loadBackup(args, event) {
+  const tap = { clientY: event && typeof event.clientY === 'number' ? event.clientY : 0 };
+  const text = await pickFileText();
+  if (text === null) return;
+  const parsed = parseBackup(text);
+  if (!parsed.ok) {
+    const msg =
+      parsed.reason === 'newer'
+        ? 'Diese Sicherung stammt aus einer neueren Version der App.'
+        : 'Diese Datei ist keine Sicherung der Trainings-App.';
+    await store.dispatch('ui.openSheet', { sheet: 'message', title: 'Nicht geladen', text: msg });
+    return;
+  }
+  pendingBackupText = text;
+  await openDialog({ dialog: 'replace-data', exportedAt: String(parsed.exportedAt), trainings: String(parsed.summary.trainings), plans: String(parsed.summary.plans) }, tap);
+}
+
+// Befehle der Schale, die vor einer Aktion etwas aus der Seite lesen müssen.
+const COMMANDS = {
+  submitPlanName: (args) => submitPlanName(args.planKind),
+  startTraining: (args) => startTraining(args.planId),
+  'ui.navigate': (args) => navigate(args.route),
+  saveSet: () => saveCurrentSet(),
+  toggleStageFrame: () => toggleStageFrame(),
+  'ui.adjustWeight': (args) => adjustWeight(args),
+  keypadOk: () => keypadOk(),
+  startTimer: () => startTimerManually(),
+  openEditSet: (args) => openEditSet(args),
+  saveEditSet: () => saveEditSet(),
+  openDialog: (args, event) => openDialog(args, event),
+  confirmDialog: () => confirmDialog(),
+  submitNote: () => submitNote(),
+  submitRename: () => submitRename(),
+  toggleHomeCheck: (args) => store.dispatch('toggleHomeCheck', { id: newId(), planId: args.planId }),
+  openGoal: (args) => openGoal(args),
+  saveGoal: () => saveGoal(),
+  adjustGoalDirect: (args) => adjustGoalDirect(args),
+  setMode: (args) => setMode(args),
+  saveBackup: () => saveBackup(),
+  loadBackup: (args, event) => loadBackup(args, event),
+};
+
+function onClick(event) {
+  const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  if (!target || !root.contains(target)) return;
+  event.preventDefault();
+  // Während der Bestätigung zählt kein Tipp (auch nicht auf „Übung fertig“ darunter, AD-15).
+  const overlay = store.getState().ui.overlay;
+  if (overlay && overlay.kind === 'toast') return;
+  const { action, ...args } = target.dataset;
+  const run = Object.hasOwn(COMMANDS, action) ? COMMANDS[action](args, event) : store.dispatch(action, args);
+  Promise.resolve(run).catch(console.error);
+}
+
+function onKeyDown(event) {
+  const target = event.target;
+  if (event.key === 'Enter' && target instanceof HTMLInputElement && target.id === 'plan-name') {
+    event.preventDefault();
+    (target.dataset.rename ? submitRename() : submitPlanName(target.dataset.planKind)).catch(console.error);
+  } else if (event.key === 'Enter' && target instanceof HTMLInputElement && target.id === 'note-field') {
+    event.preventDefault();
+    submitNote().catch(console.error);
+  } else if (event.key === 'Escape' && store.getState().ui.overlay) {
+    store.dispatch('ui.closeOverlay').catch(console.error);
+  }
+}
+
+function onHashChange() {
+  const route = normalizeRoute(location.hash, store.getState().data);
+  if (route !== store.getState().ui.route) navigate(route).catch(console.error);
+  else if (location.hash !== route) history.replaceState(null, '', route);
+}
+
+async function start() {
+  requestPersistentStorage();
+
+  try {
+    catalog = await loadCatalog();
+  } catch (err) {
+    console.error(err);
+    root.innerHTML = renderBlocked('catalog');
+    return;
+  }
+
+  store = createStore({ adapter: indexedDbAdapter(), actions, uiActions, now, newId, catalog });
+
+  let status;
+  try {
+    status = await store.load();
+  } catch (err) {
+    console.error(err);
+    status = 'unreadable';
+  }
+  if (status !== 'ready') {
+    root.innerHTML = renderBlocked(status);
+    return;
+  }
+
+  // Erst Auto-Ende (AD-12), dann die Route: ein Hash in der Adresse hat Vorrang, ohne Hash gilt
+  // die gespeicherte Route. Fehlender Plan → Pläne-Seite, Training-Route ohne Training → Start.
+  await reconcileAndCheckRoute(location.hash || store.getState().ui.route);
+  // Erfassung nach Neuladen: gleicher Entwurf, wenn er zum nächsten Satz passt, sonst neu vorbelegt.
+  const opened = parseRoute(store.getState().ui.route);
+  if (opened.screen === 'entry') await openEntry(opened.exerciseId);
+
+  render();
+  store.subscribe(render);
+  root.addEventListener('click', onClick);
+  root.addEventListener('keydown', onKeyDown);
+  window.addEventListener('hashchange', onHashChange);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+}
+
+start();

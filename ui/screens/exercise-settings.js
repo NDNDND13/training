@@ -1,0 +1,55 @@
+// „Übungs-Einstellungen“ (#/uebung/<id>, FR-4, FR-13, FR-25): Piktogramm + Muskeln, Ziel (+/−),
+// „Gemessen in“, Gewichtsleiter (Stufen mit Dialog zum Entfernen, „+ Stufe“ über die Zifferntastatur),
+// Geräte-Notiz, „Fortschritt ansehen ›“. Änderungen gelten sofort.
+
+import { findExercise, hasWeight, displayChip, exerciseSettings } from '../../domain/exercises.js';
+import { EXERCISES_ROUTE, exerciseSettingsRoute, progressRoute } from '../../domain/ui-state.js';
+import { escapeHtml, formatKg } from '../format.js';
+import { startImage } from '../pictogram.js';
+import { iconCross, iconPen } from '../icons.js';
+
+function goalLine(label, value, field, id) {
+  return (
+    `<div class="goal-line"><span class="goal-line__label">${label}</span>` +
+    `<button type="button" class="stepper__btn goal-line__btn" data-action="adjustGoalDirect" data-exercise-id="${id}" data-field="${field}" data-delta="-1" aria-label="${label} weniger">−</button>` +
+    `<span class="goal-line__value">${value}</span>` +
+    `<button type="button" class="stepper__btn goal-line__btn" data-action="adjustGoalDirect" data-exercise-id="${id}" data-field="${field}" data-delta="1" aria-label="${label} mehr">+</button></div>`
+  );
+}
+
+function modeButton(id, mode, current, label) {
+  const on = mode === current;
+  return `<button type="button" class="mode-button${on ? ' mode-button--on' : ''}" data-action="setMode" data-exercise-id="${id}" data-mode="${mode}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
+}
+
+export function render(view, { exerciseId }) {
+  const entry = findExercise(view.catalog, exerciseId);
+  const back = `<button type="button" class="back-link" data-action="ui.navigate" data-route="${EXERCISES_ROUTE}">‹ Übungen</button>`;
+  if (!entry) return `${back}<section class="screen"><p class="placeholder">Diese Übung gibt es nicht.</p></section>`;
+  const id = escapeHtml(entry.id);
+  const s = exerciseSettings(view.data, view.catalog, entry.id);
+  const chip = displayChip(entry.chip);
+  const ladder = hasWeight(entry)
+    ? `<div class="ladder">${s.ladder
+        .map(
+          (w) =>
+            `<button type="button" class="ladder-step" data-action="openDialog" data-dialog="remove-step" data-exercise-id="${id}" data-weight="${w}" aria-label="${formatKg(w)} kg entfernen">${formatKg(w)} <span class="ladder-step__x">${iconCross(18)}</span></button>`
+        )
+        .join('')}<button type="button" class="ladder-add" data-action="ui.openKeypad" data-target="ladder" data-exercise-id="${id}">+ Stufe</button></div>` +
+      (s.ladder.length ? '' : `<p class="sheet__hint">Noch keine Stufen. Jedes eingetippte Gewicht wird zur Stufe.</p>`)
+    : `<p class="placeholder">Diese Übung wird ohne Gewicht gemessen – keine Gewichtsleiter.</p>`;
+  const note = s.note
+    ? `<button type="button" class="note-field" data-action="ui.openSheet" data-sheet="note" data-exercise-id="${id}"><span class="note-field__text">${escapeHtml(s.note)}</span><span class="note-field__edit">Ändern ${iconPen(18)}</span></button>`
+    : `<button type="button" class="note-field note-field--empty" data-action="ui.openSheet" data-sheet="note" data-exercise-id="${id}"><span class="note-field__text">+ Notiz</span></button>`;
+  return (
+    `${back}<section class="screen" aria-labelledby="screen-title"><h1 class="title" id="screen-title">${escapeHtml(entry.nm)}</h1>` +
+    `<div class="settings-head"><span class="settings-head__pik" aria-hidden="true">${startImage(entry)}</span>` +
+    `<span class="settings-head__text">${chip ? `<span class="chip">${escapeHtml(chip)}</span>` : ''}<span class="settings-head__mu">${escapeHtml(entry.mu || '')}</span></span></div>` +
+    `<h2 class="section-title">Ziel</h2><div class="settings-card">${goalLine('Sätze', s.sets, 'sets', id)}${goalLine(s.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', s.target, 'target', id)}` +
+    `<p class="sheet__hint">Gilt in allen Plänen.</p></div>` +
+    `<h2 class="section-title">Gemessen in</h2><div class="mode-row">${modeButton(id, 'reps', s.mode, 'Wiederholungen')}${modeButton(id, 'secs', s.mode, 'Sekunden')}</div>` +
+    `<h2 class="section-title">Gewichtsleiter</h2>${ladder}` +
+    `<h2 class="section-title">Geräte-Notiz</h2>${note}` +
+    `<button type="button" class="plan-card plan-card--button settings-progress" data-action="ui.navigate" data-route="${escapeHtml(progressRoute(entry.id, exerciseSettingsRoute(entry.id)))}"><span class="plan-card__name">Fortschritt ansehen</span><span class="plan-card__right">›</span></button></section>`
+  );
+}

@@ -1,0 +1,513 @@
+// Bildschirmzustand (AD-5). Aktionen mit Präfix "ui.": (ui, args, ctx) => neues ui.
+
+import { runningTraining } from './training.js';
+import { stepWeight, projectedSets, MAX_TILES } from './entry.js';
+import { timerState } from './timer.js';
+
+export const DEFAULT_ROUTE = '#/start';
+export const PLANS_ROUTE = '#/plaene';
+export const MAIN_ROUTES = Object.freeze(['#/start', '#/verlauf', '#/plaene']);
+export const TRAINING_ROUTE = '#/training';
+
+const PLAN_ROUTE_RE = /^#\/plan\/([^/]+)(\/hinzufuegen)?$/;
+const ENTRY_ROUTE_RE = /^#\/erfassung\/([^/]+)$/;
+const BALANCE_ROUTE_RE = /^#\/bilanz\/([^/]+)$/;
+const DAY_ROUTE_RE = /^#\/tag\/([^/]+)$/;
+const PROGRESS_ROUTE_RE = /^#\/fortschritt\/([^/?]+)(?:\?zurueck=(.+))?$/;
+export const HISTORY_ROUTE = '#/verlauf';
+export const STRENGTH_ROUTE = '#/kraft';
+export const EXERCISES_ROUTE = '#/uebungen';
+export const BACKUP_ROUTE = '#/sicherung';
+
+export const planRoute = (planId) => `#/plan/${encodeURIComponent(planId)}`;
+export const pickerRoute = (planId) => `${planRoute(planId)}/hinzufuegen`;
+export const entryRoute = (exerciseId) => `#/erfassung/${encodeURIComponent(exerciseId)}`;
+export const balanceRoute = (trainingId) => `#/bilanz/${encodeURIComponent(trainingId)}`;
+export const dayRoute = (trainingId) => `#/tag/${encodeURIComponent(trainingId)}`;
+// Fortschritt einer Übung; `back` ist die Seite, zu der „‹ Zurück“ führt.
+export const progressRoute = (exerciseId, back) =>
+  `#/fortschritt/${encodeURIComponent(exerciseId)}${back ? `?zurueck=${encodeURIComponent(back)}` : ''}`;
+export const exerciseSettingsRoute = (exerciseId) => `#/uebung/${encodeURIComponent(exerciseId)}`;
+export const homeEditRoute = (planId) => `#/heim/${encodeURIComponent(planId)}`;
+
+function decode(part) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
+}
+
+// Zerlegt eine (normalisierte) Route:
+// { screen: 'start'|'verlauf'|'plaene'|'plan-edit'|'picker'|'training'|'entry', planId?, exerciseId? }.
+const EXERCISE_ROUTE_RE = /^#\/uebung\/([^/]+)$/;
+const HOME_ROUTE_RE = /^#\/heim\/([^/]+)$/;
+
+export function parseRoute(route) {
+  if (route === '#/verlauf') return { screen: 'verlauf' };
+  if (route === STRENGTH_ROUTE) return { screen: 'kraft' };
+  if (route === EXERCISES_ROUTE) return { screen: 'uebungen' };
+  if (route === BACKUP_ROUTE) return { screen: 'sicherung' };
+  if (typeof route === 'string') {
+    const d = route.match(DAY_ROUTE_RE);
+    if (d && decode(d[1])) return { screen: 'tag', trainingId: decode(d[1]) };
+    const p = route.match(PROGRESS_ROUTE_RE);
+    if (p && decode(p[1])) return { screen: 'fortschritt', exerciseId: decode(p[1]), back: p[2] ? decode(p[2]) : null };
+    const x = route.match(EXERCISE_ROUTE_RE);
+    if (x && decode(x[1])) return { screen: 'uebung', exerciseId: decode(x[1]) };
+    const h = route.match(HOME_ROUTE_RE);
+    if (h && decode(h[1])) return { screen: 'heim', planId: decode(h[1]) };
+  }
+  if (route === '#/plaene') return { screen: 'plaene' };
+  if (route === TRAINING_ROUTE) return { screen: 'training' };
+  const b = typeof route === 'string' ? route.match(BALANCE_ROUTE_RE) : null;
+  const trainingId = b ? decode(b[1]) : null;
+  if (trainingId) return { screen: 'bilanz', trainingId };
+  const e = typeof route === 'string' ? route.match(ENTRY_ROUTE_RE) : null;
+  const exerciseId = e ? decode(e[1]) : null;
+  if (exerciseId) return { screen: 'entry', exerciseId };
+  const m = typeof route === 'string' ? route.match(PLAN_ROUTE_RE) : null;
+  const planId = m ? decode(m[1]) : null;
+  if (planId) return { screen: m[2] ? 'picker' : 'plan-edit', planId };
+  return { screen: 'start' };
+}
+
+// Bekannte Routen bleiben, unbekannte führen zum Start. Wird `data` mitgegeben, führen
+// Plan-Routen zu einem fehlenden Plan (oder einer Heim-Einheit) zur Pläne-Seite und
+// Trainings-Routen (Checkliste, Erfassung) ohne laufendes Training zum Start (AD-12).
+export function normalizeRoute(hash, data) {
+  if (typeof hash !== 'string') return DEFAULT_ROUTE;
+  const route = hash.trim();
+  if (MAIN_ROUTES.includes(route)) return route;
+  const parsed = parseRoute(route);
+  if (parsed.screen === 'training' || parsed.screen === 'entry') {
+    if (data && Array.isArray(data.trainings) && !runningTraining(data)) return DEFAULT_ROUTE;
+    return parsed.screen === 'training' ? TRAINING_ROUTE : entryRoute(parsed.exerciseId);
+  }
+  if (parsed.screen === 'kraft' || parsed.screen === 'uebungen' || parsed.screen === 'sicherung') return route;
+  if (parsed.screen === 'tag') {
+    if (data && Array.isArray(data.trainings)) {
+      const t = data.trainings.find((x) => x.id === parsed.trainingId);
+      if (!t || t.endedAt === null) return HISTORY_ROUTE;
+    }
+    return dayRoute(parsed.trainingId);
+  }
+  if (parsed.screen === 'fortschritt') {
+    const back = parsed.back ? normalizeRoute(parsed.back, data) : null;
+    const okBack = back && parseRoute(back).screen !== 'fortschritt' && back !== DEFAULT_ROUTE ? back : null;
+    return progressRoute(parsed.exerciseId, okBack);
+  }
+  if (parsed.screen === 'uebung') return exerciseSettingsRoute(parsed.exerciseId);
+  if (parsed.screen === 'heim') {
+    if (data && Array.isArray(data.plans)) {
+      const plan = data.plans.find((p) => p.id === parsed.planId);
+      if (!plan || plan.kind !== 'home') return PLANS_ROUTE;
+    }
+    return homeEditRoute(parsed.planId);
+  }
+  if (parsed.screen === 'bilanz') {
+    if (data && Array.isArray(data.trainings)) {
+      const t = data.trainings.find((x) => x.id === parsed.trainingId);
+      if (!t || t.endedAt === null) return DEFAULT_ROUTE;
+    }
+    return balanceRoute(parsed.trainingId);
+  }
+  if (parsed.screen !== 'plan-edit' && parsed.screen !== 'picker') return DEFAULT_ROUTE;
+  const canonical = parsed.screen === 'picker' ? pickerRoute(parsed.planId) : planRoute(parsed.planId);
+  if (data && Array.isArray(data.plans)) {
+    const plan = data.plans.find((p) => p.id === parsed.planId);
+    if (!plan || plan.kind !== 'studio') return PLANS_ROUTE;
+  }
+  return canonical;
+}
+
+export function createEmptyUi() {
+  return { route: DEFAULT_ROUTE, entry: null, timer: null, overlay: null };
+}
+
+const PLAN_KINDS = ['studio', 'home'];
+
+// Zifferntastatur (DESIGN.md „Zifferntastatur“): Puffer höchstens 5 Zeichen, ein Komma, 2 Nachkommastellen.
+// Sie darf über einem Blatt liegen (`under`); Schließen kehrt dann zum Blatt zurück.
+export const KEYPAD_MAX = 5;
+const KEYPAD_TARGETS = ['entry-weight', 'ladder'];
+
+const prim = (v) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+
+function sanitizeKeypad(raw) {
+  if (!KEYPAD_TARGETS.includes(raw.target)) return null;
+  const buffer = typeof raw.buffer === 'string' && /^\d*(,\d{0,2})?$/.test(raw.buffer) ? raw.buffer.slice(0, KEYPAD_MAX) : '';
+  const out = { kind: 'keypad', target: raw.target, buffer, error: raw.error === true };
+  if (typeof raw.exerciseId === 'string' && raw.exerciseId) out.exerciseId = raw.exerciseId;
+  const under = raw.under ? sanitizeSheet(raw.under) : null;
+  if (under) out.under = under;
+  return out;
+}
+
+const NUM_FIELDS = ['weight', 'reps', 'secs'];
+// Blätter späterer Stories (Notiz, Ziel, Umbenennen, Heim-Einheit, Leiter); nur einfache Werte.
+export const EXTRA_SHEETS = Object.freeze(['message']);
+
+// Blätter: Neuer Plan, Namens-Blatt (Plan, Umbenennen, Notiz), Satz ändern, Ziel.
+function sanitizeSheet(raw) {
+  if (!raw || typeof raw !== 'object' || raw.kind !== 'sheet') return null;
+  if (raw.sheet === 'new-plan') return { kind: 'sheet', sheet: 'new-plan' };
+  if (raw.sheet === 'plan-name' && PLAN_KINDS.includes(raw.planKind)) {
+    return { kind: 'sheet', sheet: 'plan-name', planKind: raw.planKind, error: raw.error === true };
+  }
+  if (raw.sheet === 'edit-set' && typeof raw.setId === 'string' && Number.isInteger(raw.setNo)) {
+    const out = { kind: 'sheet', sheet: 'edit-set', setId: raw.setId, setNo: raw.setNo, weighted: raw.weighted === true, mode: raw.mode === 'secs' ? 'secs' : 'reps' };
+    for (const f of NUM_FIELDS) out[f] = numOrNull(raw[f]);
+    return out;
+  }
+  if (raw.sheet === 'rename' && typeof raw.planId === 'string' && raw.planId) {
+    return { kind: 'sheet', sheet: 'rename', planId: raw.planId, error: raw.error === true };
+  }
+  if (raw.sheet === 'goal' && typeof raw.exerciseId === 'string' && raw.exerciseId) {
+    const mode = raw.mode === 'secs' ? 'secs' : 'reps';
+    const sets = Number(raw.sets);
+    const target = Number(raw.target);
+    if (!Number.isInteger(sets) || !Number.isInteger(target)) return null;
+    return { kind: 'sheet', sheet: 'goal', exerciseId: raw.exerciseId, sets, target, mode };
+  }
+  if (raw.sheet === 'note' && typeof raw.exerciseId === 'string' && raw.exerciseId) {
+    return { kind: 'sheet', sheet: 'note', exerciseId: raw.exerciseId };
+  }
+  if (EXTRA_SHEETS.includes(raw.sheet)) {
+    // Weitere Blätter späterer Stories: nur einfache Werte werden übernommen.
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) if (prim(v)) out[k] = v;
+    return out;
+  }
+  return null;
+}
+
+// Bestätigungsdialog mit Doppeltipp-Schutz: sicherer Knopf an `anchorY`, `flip` = Tipp in der unteren Hälfte.
+function sanitizeDialog(raw) {
+  if (typeof raw.dialog !== 'string' || !/^[a-z-]+$/.test(raw.dialog)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) if (prim(v)) out[k] = v;
+  out.anchorY = Number.isFinite(raw.anchorY) ? raw.anchorY : 200;
+  out.flip = raw.flip === true;
+  const under = raw.under ? sanitizeSheet(raw.under) : null;
+  if (under) out.under = under;
+  return out;
+}
+
+// Erlaubte Überlagerungen dieser Version; alles andere wird verworfen.
+function sanitizeOverlay(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.kind === 'keypad') return sanitizeKeypad(raw);
+  if (raw.kind === 'dialog') return sanitizeDialog(raw);
+  return sanitizeSheet(raw);
+}
+
+const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+// Entwurf der Erfassung (AD-5); unbrauchbare Einträge werden verworfen.
+function sanitizeEntry(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.exerciseId !== 'string' || !raw.exerciseId) return null;
+  if (!Number.isInteger(raw.setNo) || raw.setNo < 1) return null;
+  const planned = raw.planned && typeof raw.planned === 'object' && !Array.isArray(raw.planned) ? raw.planned : {};
+  return {
+    exerciseId: raw.exerciseId,
+    setNo: raw.setNo,
+    weight: numOrNull(raw.weight),
+    reps: numOrNull(raw.reps),
+    secs: numOrNull(raw.secs),
+    planned,
+    editingSetNo: Number.isInteger(raw.editingSetNo) ? raw.editingSetNo : null,
+    extraSetNo: Number.isInteger(raw.extraSetNo) ? raw.extraSetNo : null,
+  };
+}
+
+function sanitizeTimer(raw) {
+  if (!raw || typeof raw !== 'object' || (raw.kind !== 'pause' && raw.kind !== 'hold')) return null;
+  if (typeof raw.startedAt !== 'number' || !Number.isFinite(raw.startedAt)) return null;
+  const durationSecs = raw.kind === 'hold' && Number.isFinite(raw.durationSecs) && raw.durationSecs > 0 ? raw.durationSecs : null;
+  if (raw.kind === 'hold' && durationSecs === null) return null;
+  const stoppedAt = typeof raw.stoppedAt === 'number' && Number.isFinite(raw.stoppedAt) ? raw.stoppedAt : null;
+  return { kind: raw.kind, startedAt: raw.startedAt, durationSecs, stoppedAt };
+}
+
+// Liest ein gespeichertes ui-Dokument; Fehlendes wird ergänzt, unbekannte Routen führen zum Start.
+// Eine Bestätigung (toast) überlebt kein Neuladen.
+export function restoreUi(raw) {
+  const empty = createEmptyUi();
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return empty;
+  let overlay = sanitizeOverlay(raw.overlay);
+  // Ein Bestätigungsdialog überlebt kein Neuladen (Tipp-Position und gewählte Datei sind dann weg).
+  if (overlay && overlay.kind === 'dialog') overlay = overlay.under ?? null;
+  return { ...empty, ...raw, route: normalizeRoute(raw.route), entry: sanitizeEntry(raw.entry), overlay, timer: sanitizeTimer(raw.timer) };
+}
+
+// Schrittweite der Sekunden; das Gewicht folgt stepWeight mit der Leiter (AD-13).
+export const SECS_STEP = 5;
+
+function requireKeypad(ui, name) {
+  const o = ui.overlay;
+  if (!o || o.kind !== 'keypad') throw new Error(`${name}: keine Zifferntastatur offen`);
+  return o;
+}
+
+// Nimmt eine Taste in den Puffer auf, wenn die Regeln es zulassen; sonst bleibt er gleich.
+export function keypadAppend(buffer, key) {
+  if (buffer.length >= KEYPAD_MAX) return buffer;
+  if (key === ',') {
+    if (buffer.includes(',')) return buffer;
+    return buffer + ',';
+  }
+  if (!/^\d$/.test(key)) return buffer;
+  const comma = buffer.indexOf(',');
+  if (comma >= 0 && buffer.length - comma > 2) return buffer;
+  return buffer + key;
+}
+
+function deltaOf(args, name) {
+  const delta = Number(args && args.delta);
+  if (!Number.isFinite(delta)) throw new TypeError(`${name} braucht args.delta`);
+  return delta;
+}
+
+function requireEntry(ui, name) {
+  if (!ui.entry) throw new Error(`${name}: keine Erfassung offen`);
+  return ui.entry;
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// Das Blatt „Satz ändern“, auch wenn die Tastatur oder ein Dialog darüber liegt.
+function editSheetOf(ui) {
+  const o = ui.overlay;
+  if (o && o.kind === 'sheet' && o.sheet === 'edit-set') return o;
+  if (o && o.under && o.under.sheet === 'edit-set') return o.under;
+  return null;
+}
+
+// Aktives Wertepaar: Blatt „Satz ändern“, sonst vorgeplanter Satz, sonst der aktuelle Entwurf.
+function editorValues(ui, name) {
+  const sheet = editSheetOf(ui);
+  if (sheet) return { weight: sheet.weight, reps: sheet.reps, secs: sheet.secs };
+  const entry = requireEntry(ui, name);
+  if (entry.editingSetNo !== null && entry.editingSetNo > entry.setNo) {
+    return projectedSets(entry, entry.editingSetNo)[entry.editingSetNo];
+  }
+  return { weight: entry.weight, reps: entry.reps, secs: entry.secs };
+}
+
+function withEditorValues(ui, patch) {
+  const sheet = editSheetOf(ui);
+  if (sheet) {
+    const next = { ...sheet, ...patch };
+    return { ...ui, overlay: ui.overlay === sheet ? next : { ...ui.overlay, under: next } };
+  }
+  const entry = ui.entry;
+  if (entry.editingSetNo !== null && entry.editingSetNo > entry.setNo) {
+    const n = entry.editingSetNo;
+    const base = projectedSets(entry, n)[n];
+    return { ...ui, entry: { ...entry, planned: { ...entry.planned, [n]: { ...base, ...patch } } } };
+  }
+  return { ...ui, entry: { ...entry, ...patch } };
+}
+
+export const uiActions = Object.freeze({
+  // Seitenwechsel schließt ein offenes Blatt (nur eine Überlagerung, nie über fremden Seiten).
+  'ui.navigate'(ui, args) {
+    if (!args || typeof args.route !== 'string') throw new TypeError('ui.navigate braucht args.route');
+    const route = normalizeRoute(args.route);
+    // Verlassen der Übung stoppt den Timer (EXPERIENCE.md „Stiller Timer“).
+    const timer = route === ui.route ? ui.timer : null;
+    return { ...ui, route, overlay: null, timer };
+  },
+  // Öffnet ein Blatt: { sheet: 'new-plan' } oder { sheet: 'plan-name', planKind: 'studio'|'home' }.
+  'ui.openSheet'(ui, args = {}) {
+    const overlay = sanitizeOverlay({ ...args, kind: 'sheet', sheet: args.sheet, planKind: args.planKind ?? 'studio' });
+    if (!overlay) throw new TypeError(`ui.openSheet: unbekanntes Blatt ${args.sheet}`);
+    return { ...ui, overlay };
+  },
+  // Öffnet die Erfassung: Route setzen und Entwurf aus args.prefill (berechnet von der Schale über prefill).
+  // Gleiche Übung und gleicher Satz: Entwurf bleibt (Neuladen, Rückkehr). Andere Übung: Planungen verworfen.
+  // Wechselt die Route, schließt eine Überlagerung; ein Neubefüllen auf derselben Route lässt sie stehen.
+  'ui.openEntry'(ui, args = {}) {
+    const { exerciseId, setNo } = args;
+    if (typeof exerciseId !== 'string' || !exerciseId) throw new TypeError('ui.openEntry braucht exerciseId');
+    if (!Number.isInteger(setNo) || setNo < 1) throw new TypeError('ui.openEntry braucht setNo');
+    const route = entryRoute(exerciseId);
+    const overlay = ui.route === route ? ui.overlay : null;
+    const timer = ui.route === route ? ui.timer ?? null : null;
+    const cur = ui.entry;
+    if (cur && cur.exerciseId === exerciseId && cur.setNo === setNo) return { ...ui, route, overlay, timer };
+    const p = args.prefill && typeof args.prefill === 'object' ? args.prefill : {};
+    const entry = {
+      exerciseId,
+      setNo,
+      weight: numOrNull(p.weight),
+      reps: numOrNull(p.reps),
+      secs: numOrNull(p.secs),
+      planned: cur && cur.exerciseId === exerciseId ? cur.planned ?? {} : {},
+      editingSetNo: null,
+      extraSetNo: cur && cur.exerciseId === exerciseId && cur.extraSetNo === setNo ? setNo : null,
+    };
+    return { ...ui, route, overlay, timer, entry };
+  },
+  // Startet den stillen Timer: { kind: 'pause' } zählt hoch, { kind: 'hold', durationSecs } zählt herunter.
+  'ui.startTimer'(ui, args = {}, ctx = {}) {
+    if (typeof ctx.now !== 'number') throw new TypeError('ui.startTimer: now fehlt');
+    const kind = args.kind === 'hold' ? 'hold' : 'pause';
+    const timer = sanitizeTimer({ kind, startedAt: ctx.now, durationSecs: Number(args.durationSecs), stoppedAt: null });
+    if (!timer) throw new TypeError('ui.startTimer: Dauer fehlt');
+    return { ...ui, timer };
+  },
+  // Antippen: Pause endet (verschwindet); Halten bleibt mit gestoppter Zeit stehen („Zeit übernehmen“).
+  // Ein gestoppter oder abgelaufener Halte-Timer verschwindet beim nächsten Antippen.
+  'ui.tapTimer'(ui, args = {}, ctx = {}) {
+    const t = ui.timer;
+    if (!t) return ui;
+    const state = timerState(t, ctx.now);
+    if (t.kind === 'pause' || t.stoppedAt !== null || state.done) return { ...ui, timer: null };
+    return { ...ui, timer: { ...t, stoppedAt: ctx.now } };
+  },
+  'ui.stopTimer'(ui) {
+    return ui.timer ? { ...ui, timer: null } : ui;
+  },
+  // „Zeit übernehmen“: gestoppte bzw. volle Zeit als Sekunden des Satzes, Timer schließen.
+  'ui.takeTime'(ui, args = {}, ctx = {}) {
+    const entry = requireEntry(ui, 'ui.takeTime');
+    const state = timerState(ui.timer, ctx.now);
+    if (!state || state.kind !== 'hold') throw new Error('ui.takeTime: kein Halte-Timer');
+    return { ...ui, timer: null, entry: { ...entry, secs: state.elapsed } };
+  },
+  // Gewicht +/− nach Gewichtsleiter (AD-13): args { dir: ±1, ladder } – die Leiter reicht die Schale herein.
+  // Wirkt auf das aktive Wertepaar (Blatt „Satz ändern“, vorgeplanter Satz oder aktueller Entwurf).
+  'ui.adjustWeight'(ui, args = {}) {
+    const dir = Number(args.dir);
+    if (dir !== 1 && dir !== -1) throw new TypeError('ui.adjustWeight braucht dir ±1');
+    const cur = editorValues(ui, 'ui.adjustWeight');
+    return withEditorValues(ui, { weight: stepWeight(args.ladder, cur.weight, dir) });
+  },
+  // Gewicht direkt setzen (Zifferntastatur „OK“).
+  'ui.setWeight'(ui, args = {}) {
+    editorValues(ui, 'ui.setWeight');
+    const w = args.weight;
+    if (typeof w !== 'number' || !Number.isFinite(w) || w < 0) throw new TypeError('ui.setWeight: Gewicht ungültig');
+    return withEditorValues(ui, { weight: round2(w) });
+  },
+  // Öffnet die Zifferntastatur mit leerer Anzeige.
+  'ui.openKeypad'(ui, args = {}) {
+    const under = ui.overlay && ui.overlay.kind === 'sheet' ? ui.overlay : null;
+    const overlay = sanitizeKeypad({ target: args.target ?? 'entry-weight', buffer: '', exerciseId: args.exerciseId, under });
+    if (!overlay) throw new TypeError(`ui.openKeypad: unbekanntes Ziel ${args.target}`);
+    if (overlay.target === 'entry-weight') editorValues(ui, 'ui.openKeypad');
+    return { ...ui, overlay };
+  },
+  'ui.keypadKey'(ui, args = {}) {
+    const o = requireKeypad(ui, 'ui.keypadKey');
+    const buffer = keypadAppend(o.buffer, String(args.key ?? ''));
+    return { ...ui, overlay: { ...o, buffer, error: false } };
+  },
+  'ui.keypadDelete'(ui) {
+    const o = requireKeypad(ui, 'ui.keypadDelete');
+    return { ...ui, overlay: { ...o, buffer: o.buffer.slice(0, -1), error: false } };
+  },
+  // Leere oder ungültige Eingabe bei „OK“: Rand gestrichelt, Tastatur bleibt offen.
+  'ui.flagKeypadError'(ui) {
+    const o = requireKeypad(ui, 'ui.flagKeypadError');
+    return { ...ui, overlay: { ...o, error: true } };
+  },
+  // Wiederholungen ±delta (Einerschritte), nie unter 0.
+  'ui.adjustReps'(ui, args) {
+    const cur = editorValues(ui, 'ui.adjustReps');
+    return withEditorValues(ui, { reps: Math.max(0, Math.round((cur.reps ?? 0) + deltaOf(args, 'ui.adjustReps'))) });
+  },
+  // Sekunden ±delta (5er-Schritte), nie unter 0.
+  'ui.adjustSecs'(ui, args) {
+    const cur = editorValues(ui, 'ui.adjustSecs');
+    return withEditorValues(ui, { secs: Math.max(0, Math.round((cur.secs ?? 0) + deltaOf(args, 'ui.adjustSecs'))) });
+  },
+  // Offene Kachel antippen: diesen Satz vorab planen (Story 2.5). Tipp auf „jetzt“ beendet das Planen.
+  'ui.planSet'(ui, args = {}) {
+    const entry = requireEntry(ui, 'ui.planSet');
+    const n = Number(args.setNo);
+    if (!Number.isInteger(n) || n < entry.setNo) throw new TypeError('ui.planSet: Satz ungültig');
+    if (n === entry.setNo) return { ...ui, entry: { ...entry, editingSetNo: null } };
+    return { ...ui, entry: { ...entry, editingSetNo: n } };
+  },
+  // „Übernehmen ✓“: zurück zum aktuellen Satz.
+  'ui.endPlanning'(ui) {
+    const entry = requireEntry(ui, 'ui.endPlanning');
+    return { ...ui, entry: { ...entry, editingSetNo: null } };
+  },
+  // Geplante Sätze verwerfen (nach deleteSet, AD-5).
+  'ui.clearPlanned'(ui) {
+    if (!ui.entry) return ui;
+    return { ...ui, entry: { ...ui.entry, planned: {}, editingSetNo: null } };
+  },
+  // „+ Satz“: ein Extra-Satz nur für dieses Training (args.setNo = nächste Satznummer, höchstens 5 Kacheln).
+  'ui.addExtraSet'(ui, args = {}) {
+    const entry = requireEntry(ui, 'ui.addExtraSet');
+    const n = Number(args.setNo);
+    if (!Number.isInteger(n) || n !== entry.setNo || n >= MAX_TILES + 1) throw new TypeError('ui.addExtraSet: Satz ungültig');
+    return { ...ui, entry: { ...entry, extraSetNo: n, editingSetNo: null } };
+  },
+  // Blatt „Satz x ändern“ mit den gespeicherten Werten (von der Schale gelesen).
+  'ui.openEditSet'(ui, args = {}) {
+    const sheet = sanitizeSheet({ ...args, kind: 'sheet', sheet: 'edit-set' });
+    if (!sheet) throw new TypeError('ui.openEditSet: Angaben fehlen');
+    return { ...ui, overlay: sheet };
+  },
+  // Bestätigungsdialog öffnen: { dialog, anchorY, flip, … }; ein offenes Blatt bleibt darunter.
+  'ui.openDialog'(ui, args = {}) {
+    const o = ui.overlay;
+    const under = o && o.kind === 'sheet' ? o : null;
+    const dialog = sanitizeDialog({ ...args, kind: 'dialog', under });
+    if (!dialog) throw new TypeError('ui.openDialog: unbekannter Dialog');
+    return { ...ui, overlay: dialog };
+  },
+  // Bestätigung nach dem Speichern: { setNo, weight, reps, secs } des gespeicherten Satzes.
+  'ui.showToast'(ui, args = {}) {
+    if (!Number.isInteger(args.setNo) || args.setNo < 1) throw new TypeError('ui.showToast braucht setNo');
+    return {
+      ...ui,
+      overlay: {
+        kind: 'toast',
+        setNo: args.setNo,
+        weight: numOrNull(args.weight),
+        reps: numOrNull(args.reps),
+        secs: numOrNull(args.secs),
+        suggestion:
+          args.suggestion && (args.suggestion.kind === 'up' || args.suggestion.kind === 'down') && numOrNull(args.suggestion.weight) !== null
+            ? { kind: args.suggestion.kind, weight: args.suggestion.weight }
+            : null,
+      },
+    };
+  },
+  // Schließt die oberste Überlagerung; lag die Tastatur oder ein Dialog über einem Blatt, bleibt das Blatt.
+  'ui.closeOverlay'(ui) {
+    const o = ui.overlay;
+    return { ...ui, overlay: o && o.under ? o.under : null };
+  },
+  // Nach Trainingsende: Entwurf, Planungen und Timer verwerfen (AD-5).
+  'ui.resetTraining'(ui) {
+    return { ...ui, entry: null, timer: null, overlay: null };
+  },
+  // Schließt alle Überlagerungen.
+  'ui.closeAll'(ui) {
+    return { ...ui, overlay: null };
+  },
+  // Blatt „Ziel“: Sätze 1–5, Ziel-Wdh. 1–30 bzw. Sekunden 5–600 (Schritt 5).
+  'ui.adjustGoal'(ui, args = {}) {
+    const o = ui.overlay;
+    if (!o || o.sheet !== 'goal') throw new Error('ui.adjustGoal: kein Ziel-Blatt offen');
+    const delta = deltaOf(args, 'ui.adjustGoal');
+    if (args.field === 'sets') return { ...ui, overlay: { ...o, sets: Math.min(5, Math.max(1, o.sets + Math.sign(delta))) } };
+    const step = o.mode === 'secs' ? SECS_STEP : 1;
+    const [min, max] = o.mode === 'secs' ? [5, 600] : [1, 30];
+    return { ...ui, overlay: { ...o, target: Math.min(max, Math.max(min, o.target + Math.sign(delta) * step)) } };
+  },
+  // Leerer Name im Namens-Blatt: Rand gestrichelt, Blatt bleibt offen.
+  'ui.flagNameError'(ui) {
+    const o = ui.overlay;
+    if (!o || o.kind !== 'sheet' || (o.sheet !== 'plan-name' && o.sheet !== 'rename')) throw new Error('ui.flagNameError: kein Namens-Blatt offen');
+    return { ...ui, overlay: { ...o, error: true } };
+  },
+});

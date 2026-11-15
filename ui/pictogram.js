@@ -1,0 +1,101 @@
+// Startbild eines Piktogramms (AD-7): ausschließlich draw(eintrag, 0) aus rig.mjs.
+
+import { draw, ease } from '../piktogramme/rig.mjs';
+
+const cache = new Map();
+
+// SVG-Text des Startbilds; je Übung nur einmal berechnet.
+export function startImage(entry) {
+  if (!entry) return '';
+  if (!cache.has(entry.id)) cache.set(entry.id, draw(entry, 0));
+  return cache.get(entry.id);
+}
+
+// Kleines Piktogramm für Listen (72 × 68 px), rein dekorativ – der Name steht daneben.
+export function listPictogram(entry) {
+  return `<span class="pk" aria-hidden="true">${startImage(entry)}</span>`;
+}
+
+// --- Animation in der Bühne der Erfassung (AD-7, README von assets/piktogramme/) ---------
+// 3400-ms-Schleife: halten 0–510 ms, ease zu 1 bis 1700, halten bis 2210, ease zurück bis 3400.
+// Aktualisiert wird nur das SVG-Element der Bühne (~alle 60 ms), nie der ganze Bildschirm.
+
+export const LOOP_MS = 3400;
+const TICK_MS = 60;
+
+// Bildposition t (0 = Start, 1 = Ende) zum Zeitpunkt `ms` innerhalb der Schleife.
+export function loopT(ms) {
+  const p = ((ms % LOOP_MS) + LOOP_MS) % LOOP_MS;
+  if (p < 510) return 0;
+  if (p < 1700) return ease((p - 510) / 1190);
+  if (p < 2210) return 1;
+  return 1 - ease((p - 2210) / 1190);
+}
+
+// Großes Piktogramm der Bühne: Startbild als Ausgangszustand, die Schale animiert danach.
+export function stagePictogram(entry) {
+  const id = entry ? entry.id : '';
+  return `<div class="stage__pik" data-stage-pik="${String(id).replace(/[^\w-]/g, '')}" aria-hidden="true">${startImage(entry)}</div>`;
+}
+
+const anim = { el: null, entry: null, timer: null, startedAt: 0, frame: 0, lastT: -1 };
+
+function reducedMotion() {
+  try {
+    return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function paint(t) {
+  if (!anim.el || !anim.entry || t === anim.lastT) return;
+  anim.el.innerHTML = draw(anim.entry, t);
+  anim.lastT = t;
+}
+
+function tick() {
+  if (globalThis.document && globalThis.document.hidden) return;
+  paint(loopT(performance.now() - anim.startedAt));
+}
+
+export function stopStage() {
+  if (anim.timer !== null) clearInterval(anim.timer);
+  anim.timer = null;
+}
+
+// Nach jedem Neuzeichnen aufrufen: sucht die Bühne in `root`, hängt die Animation an das neue
+// Element (ohne Neustart der Schleife bei derselben Übung) oder stoppt sie, wenn keine Bühne da ist.
+// Bei „Bewegung reduzieren“ steht das Bild still (Start- oder Endbild, siehe toggleStageFrame).
+export function syncStage(root, catalog) {
+  const el = root ? root.querySelector('[data-stage-pik]') : null;
+  const entry = el ? (Array.isArray(catalog) ? catalog.find((e) => e && e.id === el.dataset.stagePik) : null) : null;
+  const hidden = globalThis.document && globalThis.document.hidden;
+  if (!el || !entry || hidden) {
+    stopStage();
+    anim.el = null;
+    if (!el || !entry) anim.entry = null;
+    return;
+  }
+  if (!anim.entry || anim.entry.id !== entry.id) {
+    anim.startedAt = performance.now();
+    anim.frame = 0;
+  }
+  anim.el = el;
+  anim.entry = entry;
+  anim.lastT = 0; // das neue Element zeigt das Startbild
+  if (reducedMotion()) {
+    stopStage();
+    paint(anim.frame);
+    return;
+  }
+  tick();
+  if (anim.timer === null) anim.timer = setInterval(tick, TICK_MS);
+}
+
+// Bewegung reduziert: Tipp auf die Bühne wechselt zwischen Start- und Endbild.
+export function toggleStageFrame() {
+  if (!anim.el || !reducedMotion()) return;
+  anim.frame = anim.frame === 0 ? 1 : 0;
+  paint(anim.frame);
+}
