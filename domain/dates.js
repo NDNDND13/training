@@ -32,6 +32,12 @@ export function weekdayShort(ms) {
   return WEEKDAYS[new Date(ms).getDay()];
 }
 
+// Kurzes lokales Datum ohne Jahr: '5.12.' (Monat steht in der Überschrift).
+export function dayMonthShort(ms) {
+  const d = new Date(ms);
+  return `${d.getDate()}.${d.getMonth() + 1}.`;
+}
+
 // 'YYYY-MM' des lokalen Monats.
 export function monthKey(ms) {
   const d = new Date(ms);

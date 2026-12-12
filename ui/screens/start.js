@@ -84,17 +84,17 @@ function homeSection(view, now) {
   return `<h2 class="section-title">Zu Hause</h2><div class="card-list">${cards.join('')}</div>`;
 }
 
+// Reihenfolge (geändert 2026-12-12): erst „Training starten“ bzw. „Training läuft“, dann „Zu Hause“,
+// zuletzt die Leistungskarte – man öffnet die App, um zu trainieren.
 export function render(view) {
   const data = view.data;
   const training = runningTraining(data);
   const plans = (data && data.plans) || [];
   const studio = plans.filter((p) => p.kind === 'studio');
   const now = view.now ?? Date.now();
-  let body;
-  if (training) body = runningCard(training) + performanceCard(data, now);
-  else if (studio.length)
-    body = performanceCard(data, now) + `<h2 class="section-title">Training starten</h2><div class="card-list">${studio.map(card).join('')}</div>`;
-  else
-    body = performanceCard(data, now) + `<p class="placeholder">Noch kein Plan.</p><button type="button" class="button-continue button-block start-create" data-action="ui.openSheet" data-sheet="plan-name" data-plan-kind="studio">Plan anlegen</button>`;
-  return `<section class="screen" aria-labelledby="screen-title"><p class="date-line">${dateLine(now)}</p><h1 class="title" id="screen-title">Start</h1>${body}${homeSection(view, now)}</section>`;
+  let top;
+  if (training) top = runningCard(training);
+  else if (studio.length) top = `<h2 class="section-title">Training starten</h2><div class="card-list">${studio.map(card).join('')}</div>`;
+  else top = `<p class="placeholder">Noch kein Plan.</p><button type="button" class="button-continue button-block start-create" data-action="ui.openSheet" data-sheet="plan-name" data-plan-kind="studio">Plan anlegen</button>`;
+  return `<section class="screen" aria-labelledby="screen-title"><p class="date-line">${dateLine(now)}</p><h1 class="title" id="screen-title">Start</h1>${top}${homeSection(view, now)}${performanceCard(data, now)}</section>`;
 }

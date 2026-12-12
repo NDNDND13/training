@@ -2,14 +2,14 @@
 // Studio-Tage antippbar → Trainingstag; Heim-Tage (✓) nicht.
 
 import { historyMonths } from '../../domain/history.js';
-import { monthTitle } from '../../domain/dates.js';
+import { monthTitle, dayMonthShort } from '../../domain/dates.js';
 import { dayRoute } from '../../domain/ui-state.js';
 import { escapeHtml } from '../format.js';
 import { arrowHtml, arrowWord } from '../arrows.js';
 
 export function dayRow(row) {
   const inner =
-    `<span class="day-row__wd">${row.weekday}</span><span class="day-row__name">${escapeHtml(row.name)}</span>` +
+    `<span class="day-row__wd">${row.weekday}</span><span class="day-row__date">${dayMonthShort(row.at)}</span><span class="day-row__name">${escapeHtml(row.name)}</span>` +
     (row.kind === 'home' ? `<span class="day-row__mark" role="img" aria-label="erledigt">✓</span>` : `<span class="day-row__mark">${arrowHtml(row.arrow)}</span>`);
   if (row.kind === 'home') return `<li class="day-row day-row--home">${inner}</li>`;
   return `<li><button type="button" class="day-row" data-action="ui.navigate" data-route="${escapeHtml(dayRoute(row.trainingId))}">${inner}</button></li>`;

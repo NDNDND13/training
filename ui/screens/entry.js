@@ -128,10 +128,11 @@ export function render(view, { exerciseId }) {
 
   const showAdd = allDone && tiles.length < MAX_TILES;
   const count = tiles.length + (showAdd ? 1 : 0);
-  // „↑ erhöht“ einmalig unter Satz 1, wenn die Vorbelegung aus einem Erhöhungsvorschlag stammt.
+  // Unter Satz 1 ein Pfeil, wenn das letzte Training eine Erhöhung bzw. Rückstufung nahelegt.
+  // Das Gewicht bleibt wie beim letzten Mal; ändert Nik es, entfällt der Hinweis.
   const fresh = setNo === 1 && !allDone && !planningNo ? prefill(view.data, view.ui, exerciseId, 1) : null;
-  const raised = fresh && fresh.raised && fresh.weight === draft.weight;
-  const note = allDone || planningNo ? '' : raised ? '↑ erhöht' : lastWeightNote(view, training, exerciseId, setNo);
+  const hint = fresh && fresh.hint && fresh.weight === draft.weight ? fresh.hint : null;
+  const note = allDone || planningNo ? '' : hint === 'up' ? '↑ Gewicht erhöhen' : hint === 'down' ? '↓ Gewicht senken' : lastWeightNote(view, training, exerciseId, setNo);
 
   return (
     `<div class="entry__top"><button type="button" class="back-link" data-action="ui.navigate" data-route="${TRAINING_ROUTE}">‹ Zurück</button>` +

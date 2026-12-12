@@ -126,6 +126,14 @@ export function exerciseHistory(data, exerciseId) {
     .map((training) => ({ training, sets: setsOf(training, exerciseId) }));
 }
 
+// Letzter gespeicherter Satz einer Übung aus dem jüngsten beendeten Training oder null (Übungsliste).
+export function lastSetOf(data, exerciseId) {
+  const hist = exerciseHistory(data, exerciseId);
+  if (!hist.length) return null;
+  const sets = hist[hist.length - 1].sets;
+  return sets[sets.length - 1] ?? null;
+}
+
 // Wdh. bzw. Sekunden gesamt.
 export function totalAmount(sets) {
   return sets.reduce((sum, s) => sum + (num(s.secs) ?? num(s.reps) ?? 0), 0);

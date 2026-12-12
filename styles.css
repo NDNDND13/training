@@ -436,6 +436,13 @@ button {
   color: var(--ink-secondary);
 }
 
+.exercise-row__last {
+  white-space: nowrap;
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
 .chip {
   display: inline-block;
   padding: 0 var(--space-2);
@@ -1523,6 +1530,14 @@ button.set-tile {
   flex: none;
   width: 36px;
   font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.day-row__date {
+  flex: none;
+  min-width: 62px;
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
 }
 

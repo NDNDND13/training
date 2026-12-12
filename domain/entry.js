@@ -96,20 +96,18 @@ export function prefill(data, ui, exerciseId, setNo) {
   let source = null;
   if (setNo > 1) source = saved[setNo - 2] ?? saved[saved.length - 1] ?? null;
   if (source && planned) source = followRule(planned, source);
-  let raised = false;
+  let hint = null;
   if (!source) {
     const prev = previousTrainingFor(data, exerciseId, training ? training.startedAt : Infinity);
     source = prev ? setsOf(prev, exerciseId)[0] ?? null : null;
-    // Vorschlag des letzten Trainings (AD-14): Erhöhung bzw. Rückstufung als Gewicht von Satz 1.
-    const hint = prev && source ? suggestion(data, prev.id, exerciseId) : null;
-    if (hint) {
-      source = { ...source, weight: hint.weight };
-      raised = hint.kind === 'up';
-    }
+    // Vorschlag des letzten Trainings (AD-14, geändert 2026-12-12): Satz 1 behält das Gewicht vom letzten Mal;
+    // Erhöhung bzw. Rückstufung erscheint nur als Hinweis ('up' | 'down'), Nik entscheidet selbst.
+    const sg = prev && source ? suggestion(data, prev.id, exerciseId) : null;
+    if (sg) hint = sg.kind;
   }
   const weight = source ? numOrNull(source.weight) : null;
-  if (goal.mode === 'secs') return { weight, reps: null, secs: (source && numOrNull(source.secs)) ?? goal.target, ...(raised ? { raised } : {}) };
-  return { weight, reps: (source && numOrNull(source.reps)) ?? goal.target, secs: null, ...(raised ? { raised } : {}) };
+  if (goal.mode === 'secs') return { weight, reps: null, secs: (source && numOrNull(source.secs)) ?? goal.target, ...(hint ? { hint } : {}) };
+  return { weight, reps: (source && numOrNull(source.reps)) ?? goal.target, secs: null, ...(hint ? { hint } : {}) };
 }
 
 
