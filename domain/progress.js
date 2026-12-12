@@ -93,10 +93,15 @@ export function balance(data, trainingId) {
   return out;
 }
 
-// Doppelte Progression (AD-14): wertet den Satz mit der Nummer goals[id].sets des Trainings aus.
-// Ziel erreicht → { kind: 'up', weight: stepWeight(+1) }. Erstes Training nach einer Erhöhung
-// (Satz-1-Gewicht höher als im vorigen Training laut AD-11) und ≥ 3 unter Ziel → { kind: 'down', … }.
-// Ohne Gewicht oder ohne diesen Satz: null.
+// Erhöhung erst, wenn der letzte Ziel-Satz das Ziel deutlich übertrifft (AD-14, B7).
+export const UP_MARGIN_REPS = 2;
+export const UP_MARGIN_SECS = 10;
+
+// Doppelte Progression (AD-14): wertet die Ziel-Sätze 1…goals[id].sets des Trainings aus (Extra-Sätze zählen nicht).
+// Erreicht jeder das Ziel und übertrifft der letzte Ziel-Satz es um UP_MARGIN_REPS (Sekunden: UP_MARGIN_SECS)
+// → { kind: 'up', weight: stepWeight(+1) }. Erstes Training nach einer Erhöhung (Satz-1-Gewicht höher als
+// im vorigen Training laut AD-11) und letzter Ziel-Satz ≥ 3 unter Ziel → { kind: 'down', … }.
+// Ohne Gewicht oder wenn ein Ziel-Satz fehlt: null.
 export function suggestion(data, trainingId, exerciseId, catalog = null) {
   const training = (data.trainings || []).find((t) => t.id === trainingId);
   if (!training) return null;
@@ -104,10 +109,13 @@ export function suggestion(data, trainingId, exerciseId, catalog = null) {
   const sets = setsOf(training, exerciseId);
   const judged = sets[goal.sets - 1];
   if (!judged || num(judged.weight) === null) return null;
-  const amount = goal.mode === 'secs' ? num(judged.secs) : num(judged.reps);
+  const amountOf = (s) => (goal.mode === 'secs' ? num(s.secs) : num(s.reps));
+  const amount = amountOf(judged);
   if (amount === null) return null;
   const ladder = exerciseSettings(data, catalog, exerciseId).ladder;
-  if (amount >= goal.target) return { kind: 'up', weight: stepWeight(ladder, judged.weight, 1) };
+  const margin = goal.mode === 'secs' ? UP_MARGIN_SECS : UP_MARGIN_REPS;
+  const allReached = sets.slice(0, goal.sets).every((s) => (amountOf(s) ?? -Infinity) >= goal.target);
+  if (allReached && amount >= goal.target + margin) return { kind: 'up', weight: stepWeight(ladder, judged.weight, 1) };
   const prev = previousTrainingFor(data, exerciseId, training.startedAt);
   const prevFirst = prev ? setsOf(prev, exerciseId)[0] : null;
   const raised = prevFirst && num(prevFirst.weight) !== null && num(sets[0].weight) !== null && sets[0].weight > prevFirst.weight;
