@@ -17,6 +17,7 @@ import * as strengthScreen from './screens/strength.js';
 import * as homeEdit from './screens/home-edit.js';
 import * as exercisesScreen from './screens/exercises.js';
 import * as backupScreen from './screens/backup.js';
+import * as todayPicker from './screens/today-picker.js';
 import * as exerciseSettingsScreen from './screens/exercise-settings.js';
 import { runningTraining } from '../domain/training.js';
 
@@ -35,15 +36,16 @@ function screenFor(view, route) {
     if (plan) return homeEdit.render(view, { plan });
   }
   if (parsed.screen === 'plaene') return plans.render(view);
-  if (parsed.screen === 'training' || parsed.screen === 'entry') {
+  if (parsed.screen === 'training' || parsed.screen === 'entry' || parsed.screen === 'today-picker') {
     // normalizeRoute hat schon geprüft, dass ein Training läuft.
     const training = runningTraining(view.data);
     if (training && parsed.screen === 'training') return checklist.render(view, { training });
+    if (training && parsed.screen === 'today-picker') return todayPicker.render(view, { training });
     if (training) return entry.render(view, { exerciseId: parsed.exerciseId });
     return start.render(view);
   }
   if (parsed.screen === 'fortschritt') return progressScreen.render(view, { exerciseId: parsed.exerciseId, back: parsed.back });
-  if (parsed.screen === 'tag') return dayScreen.render(view, { trainingId: parsed.trainingId });
+  if (parsed.screen === 'tag') return dayScreen.render(view, { trainingId: parsed.trainingId, edit: parsed.edit });
   if (parsed.screen === 'bilanz') return balanceScreen.render(view, { trainingId: parsed.trainingId });
   if (parsed.screen === 'plan-edit' || parsed.screen === 'picker') {
     const plan = view.data.plans.find((p) => p.id === parsed.planId);

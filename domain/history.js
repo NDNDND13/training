@@ -1,7 +1,7 @@
 // Trainingsübersicht (FR-21, FR-24): nur berechnet (AD-4).
 
 import { setsOf } from './training.js';
-import { exerciseArrow, trainingExerciseIds } from './progress.js';
+import { exerciseArrow, trainingExerciseIds, countedSetsIn } from './progress.js';
 import { localDay, dayToMs, isoWeek, weekdayShort, monthKey } from './dates.js';
 
 // Tagespfeil: ↑ bei mehr ↑ als ↓, → bei Gleichstand, sonst ↓; ohne Vergleich null.
@@ -62,7 +62,10 @@ export function trainingDay(data, trainingId) {
   return {
     training: t,
     day: localDay(t.startedAt),
-    exercises: trainingExerciseIds(t).map((id) => ({ exerciseId: id, sets: setsOf(t, id), arrow: exerciseArrow(data, t, id) })),
+    exercises: trainingExerciseIds(t).map((id) => {
+      const counted = countedSetsIn(data, t, id);
+      return { exerciseId: id, sets: setsOf(t, id), excluded: setsOf(t, id).filter((s) => !counted.includes(s)).map((s) => s.id), arrow: exerciseArrow(data, t, id) };
+    }),
   };
 }
 

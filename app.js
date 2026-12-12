@@ -4,7 +4,7 @@ import { createStore, indexedDbAdapter } from './shell/store.js';
 import { loadCatalog } from './shell/catalog.js';
 import { now, newId } from './shell/clock.js';
 import { actions } from './domain/actions.js';
-import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, BACKUP_ROUTE, PLANS_ROUTE, TRAINING_ROUTE } from './domain/ui-state.js';
+import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, BACKUP_ROUTE, PLANS_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE } from './domain/ui-state.js';
 import { prefill, nextSetNo, entryState } from './domain/entry.js';
 import { runningTraining } from './domain/training.js';
 import { suggestion } from './domain/progress.js';
@@ -174,15 +174,18 @@ function onVisibilityChange() {
   reconcileAndCheckRoute().catch(console.error);
 }
 
-// Leiter der offenen Übung (AD-13); +/− bekommt sie als Argument.
-function ladderOf(exerciseId) {
-  return exerciseSettings(store.getState().data, catalog, exerciseId).ladder;
+// Übung des Gewichtsfelds: Satz-Blatt im Bearbeiten-Modus, sonst die offene Erfassung.
+function weightExerciseId(ui) {
+  const sheet = editSheetOf(ui);
+  if (sheet && sheet.exerciseId) return sheet.exerciseId;
+  return ui.entry ? ui.entry.exerciseId : null;
 }
 
 function adjustWeight(args) {
-  const entry = store.getState().ui.entry;
-  if (!entry) return false;
-  return store.dispatch('ui.adjustWeight', { dir: Number(args.dir), ladder: ladderOf(entry.exerciseId) });
+  const exerciseId = weightExerciseId(store.getState().ui);
+  if (!exerciseId) return false;
+  const { ladder, step } = exerciseSettings(store.getState().data, catalog, exerciseId);
+  return store.dispatch('ui.adjustWeight', { dir: Number(args.dir), ladder, step });
 }
 
 // „OK“ der Zifferntastatur: gültiger Wert → Stufe lernen (addLadderStep) und ins Feld; sonst Rand gestrichelt.
@@ -202,8 +205,9 @@ async function keypadOk() {
     await store.dispatch('ui.closeOverlay');
     return;
   }
-  if (o.target === 'entry-weight' && ui.entry) {
-    await store.dispatch('addLadderStep', { exerciseId: ui.entry.exerciseId, weight });
+  const exerciseId = weightExerciseId(ui);
+  if (o.target === 'entry-weight' && exerciseId) {
+    await store.dispatch('addLadderStep', { exerciseId, weight });
     await store.dispatch('ui.setWeight', { weight });
     await store.dispatch('ui.closeOverlay');
   }
@@ -218,14 +222,22 @@ function startTimerManually() {
   return store.dispatch('ui.startTimer', { kind: 'pause' });
 }
 
-// Gespeicherte Kachel antippen: Blatt „Satz x ändern“ mit den Werten aus dem laufenden Training.
+// Gespeicherte Kachel antippen: Blatt „Satz x ändern“ mit den gespeicherten Werten – im laufenden Training
+// (Erfassung) oder mit trainingId im Bearbeiten-Modus des Trainingstags (beendetes Training, FR-15).
 function openEditSet(args) {
   const { data, ui } = store.getState();
-  if (!ui.entry) return false;
+  let training = null;
+  let exerciseId = null;
+  if (args.trainingId) {
+    training = data.trainings.find((t) => t.id === args.trainingId) ?? null;
+    exerciseId = args.exerciseId ?? null;
+  } else if (ui.entry) {
+    training = entryState(data, ui.entry.exerciseId, catalog, ui.entry).training;
+    exerciseId = ui.entry.exerciseId;
+  }
   const n = Number(args.setNo);
-  const { training } = entryState(data, ui.entry.exerciseId, catalog, ui.entry);
-  const set = training ? training.sets.filter((x) => x.exerciseId === ui.entry.exerciseId)[n - 1] : null;
-  if (!set) return false;
+  const set = training && exerciseId ? training.sets.filter((x) => x.exerciseId === exerciseId)[n - 1] : null;
+  if (!set || (args.setId && set.id !== args.setId)) return false;
   return store.dispatch('ui.openEditSet', {
     setId: set.id,
     setNo: n,
@@ -234,14 +246,22 @@ function openEditSet(args) {
     weight: set.weight,
     reps: set.reps,
     secs: set.secs,
+    ...(args.trainingId ? { trainingId: training.id, exerciseId } : {}),
   });
+}
+
+// Training des offenen Satz-Blatts: im Bearbeiten-Modus das genannte, sonst das laufende.
+function editTraining(data, sheet) {
+  if (sheet && sheet.trainingId) return data.trainings.find((t) => t.id === sheet.trainingId) ?? null;
+  return runningTraining(data);
 }
 
 async function saveEditSet() {
   const { data, ui } = store.getState();
   const o = ui.overlay;
-  const training = runningTraining(data);
-  if (!o || o.sheet !== 'edit-set' || !training) return;
+  if (!o || o.sheet !== 'edit-set') return;
+  const training = editTraining(data, o);
+  if (!training) return;
   const ok = await store.dispatch('updateSet', { trainingId: training.id, setId: o.setId, weight: o.weight, reps: o.reps, secs: o.secs });
   if (ok) await store.dispatch('ui.closeAll');
 }
@@ -295,16 +315,35 @@ const CONFIRMS = {
   },
   async 'delete-set'(o) {
     const { data, ui } = store.getState();
-    const training = runningTraining(data);
+    const training = editTraining(data, o.under);
     if (!training) return;
     const ok = await store.dispatch('deleteSet', { trainingId: training.id, setId: o.setId });
     await store.dispatch('ui.closeAll');
-    if (ok) {
+    if (ok && training.endedAt === null) {
       await store.dispatch('ui.clearPlanned');
       if (ui.entry) await openEntry(ui.entry.exerciseId);
     }
   },
+  async 'delete-training'(o) {
+    const ok = await store.dispatch('deleteTraining', { trainingId: o.trainingId });
+    await store.dispatch('ui.closeAll');
+    if (ok) await navigate(HISTORY_ROUTE);
+  },
 };
+
+// Auswahl „+ Übung für heute“ (FR-6a): Übung ins laufende Training holen, dann gleich erfassen.
+async function addTodayExercise(exerciseId) {
+  const ok = await store.dispatch('addTrainingExercise', { exerciseId });
+  if (ok) await openEntry(exerciseId);
+}
+
+// „Weitertrainieren“ im Trainingstag (FR-30): ohne Rückfrage; danach öffnet sich die Checkliste.
+async function reopenTraining(trainingId) {
+  const ok = await store.dispatch('reopenTraining', { trainingId });
+  if (!ok) return;
+  await store.dispatch('ui.resetTraining');
+  await navigate(TRAINING_ROUTE);
+}
 
 async function confirmDialog() {
   const o = store.getState().ui.overlay;
@@ -415,6 +454,8 @@ const COMMANDS = {
   saveEditSet: () => saveEditSet(),
   openDialog: (args, event) => openDialog(args, event),
   confirmDialog: () => confirmDialog(),
+  reopenTraining: (args) => reopenTraining(args.trainingId),
+  addTodayExercise: (args) => addTodayExercise(args.exerciseId),
   submitNote: () => submitNote(),
   submitRename: () => submitRename(),
   toggleHomeCheck: (args) => store.dispatch('toggleHomeCheck', { id: newId(), planId: args.planId }),

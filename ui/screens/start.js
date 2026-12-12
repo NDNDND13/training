@@ -3,12 +3,12 @@
 
 import { iconDumbbell, iconHouseOutline, iconCheck } from '../icons.js';
 import { escapeHtml, exerciseCount, formatClock, doneText } from '../format.js';
-import { runningTraining, doneCount } from '../../domain/training.js';
+import { runningTraining, doneCount, plannedExerciseIds } from '../../domain/training.js';
 import { planRoute, TRAINING_ROUTE } from '../../domain/ui-state.js';
 import { planCard } from './plan-card.js';
 import { weekRows, hasHistory } from '../../domain/history.js';
 import { last30 } from '../../domain/strength.js';
-import { isoWeek, localDay, WEEKDAYS_LONG, MONTHS } from '../../domain/dates.js';
+import { isoWeek, localDay, weekdayShort, WEEKDAYS_LONG, MONTHS } from '../../domain/dates.js';
 import { dayRow } from './history.js';
 
 // „Samstag, 14. November · KW 46“
@@ -33,13 +33,22 @@ function performanceCard(data, now) {
   );
 }
 
-function runningCard(training) {
+// Wieder geöffnetes Training eines früheren Tages (FR-30): „vom Di 5.12.“ statt „seit 18:05“.
+export function runningSince(training, now) {
+  if (localDay(training.startedAt) !== localDay(now)) {
+    const d = new Date(training.startedAt);
+    return `vom ${weekdayShort(training.startedAt)} ${d.getDate()}.${d.getMonth() + 1}.`;
+  }
+  return `seit ${formatClock(training.startedAt)}`;
+}
+
+function runningCard(training, now) {
   const done = doneCount(training);
   return (
     `<section class="run-card" aria-label="Training läuft">` +
     `<p class="run-card__label">Training läuft</p>` +
     `<p class="run-card__name">${escapeHtml(training.planName)}</p>` +
-    `<p class="run-card__meta">${doneText(done, training.exerciseIds.length)} · seit ${formatClock(training.startedAt)}</p>` +
+    `<p class="run-card__meta">${doneText(done, plannedExerciseIds(training).length)} · ${runningSince(training, now)}</p>` +
     `<button type="button" class="button-continue run-card__go" data-action="ui.navigate" data-route="${TRAINING_ROUTE}">Weiter ›</button>` +
     `<button type="button" class="button-outline run-card__end" data-action="openDialog" data-dialog="end-training">Training beenden</button>` +
     `</section>`
@@ -93,7 +102,7 @@ export function render(view) {
   const studio = plans.filter((p) => p.kind === 'studio');
   const now = view.now ?? Date.now();
   let top;
-  if (training) top = runningCard(training);
+  if (training) top = runningCard(training, now);
   else if (studio.length) top = `<h2 class="section-title">Training starten</h2><div class="card-list">${studio.map(card).join('')}</div>`;
   else top = `<p class="placeholder">Noch kein Plan.</p><button type="button" class="button-continue button-block start-create" data-action="ui.openSheet" data-sheet="plan-name" data-plan-kind="studio">Plan anlegen</button>`;
   return `<section class="screen" aria-labelledby="screen-title"><p class="date-line">${dateLine(now)}</p><h1 class="title" id="screen-title">Start</h1>${top}${homeSection(view, now)}${performanceCard(data, now)}</section>`;

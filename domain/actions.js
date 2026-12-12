@@ -3,7 +3,7 @@
 // Nie mutieren, immer eine Kopie zurückgeben; bei ungültigen Argumenten werfen.
 
 import { findExercise, exerciseSettings, hasWeight } from './exercises.js';
-import { runningTraining, reconcile, setsOf } from './training.js';
+import { runningTraining, reconcile, setsOf, dropEmptyExtras } from './training.js';
 import { localDay } from './dates.js';
 import { parseBackup, restoredData } from './backup.js';
 
@@ -63,6 +63,9 @@ function startTraining(data, args = {}, ctx = {}) {
     startedAt: ctx.now,
     endedAt: null,
     autoEnded: false,
+    pausedMs: 0,
+    reopenedAt: null,
+    extraExerciseIds: [],
     goals,
     sets: [],
   };
@@ -136,7 +139,7 @@ function endTraining(data, args = {}, ctx = {}) {
   const training = data.trainings[index];
   if (training.endedAt !== null) throw new Error('endTraining: Training ist schon beendet');
   const trainings = [...data.trainings];
-  trainings[index] = { ...training, endedAt: Math.max(ctx.now, training.startedAt), autoEnded: false };
+  trainings[index] = dropEmptyExtras({ ...training, endedAt: Math.max(ctx.now, training.startedAt, Number.isFinite(training.reopenedAt) ? training.reopenedAt : -Infinity), autoEnded: false });
   return { ...data, trainings };
 }
 
@@ -144,13 +147,12 @@ function findSet(data, args, name) {
   const index = data.trainings.findIndex((t) => t.id === args.trainingId);
   if (index < 0) throw new Error(`${name}: Training ${args.trainingId} gibt es nicht`);
   const training = data.trainings[index];
-  if (training.endedAt !== null) throw new Error(`${name}: nur Sätze des laufenden Trainings`);
   const setIndex = training.sets.findIndex((s) => s.id === args.setId);
   if (setIndex < 0) throw new Error(`${name}: Satz ${args.setId} gibt es nicht`);
   return { index, training, setIndex, set: training.sets[setIndex] };
 }
 
-// Ändert Gewicht und Wdh./Sek. eines gespeicherten Satzes des laufenden Trainings (FR-15).
+// Ändert Gewicht und Wdh./Sek. eines gespeicherten Satzes, im laufenden wie in einem beendeten Training (FR-15).
 // Form bleibt: ohne Gewicht bleibt weight null, im Sekunden-Modus bleiben reps null.
 function updateSet(data, args = {}, ctx = {}) {
   const { index, training, setIndex, set } = findSet(data, args, 'updateSet');
@@ -173,12 +175,59 @@ function updateSet(data, args = {}, ctx = {}) {
   return { ...data, trainings };
 }
 
-// Löscht einen Satz des laufenden Trainings; die Satznummern der folgenden Sätze rücken nach (AD-3).
+// Löscht einen Satz (laufendes oder beendetes Training); die Satznummern der folgenden Sätze rücken nach (AD-3).
+// Eine Übung ohne verbleibende Sätze gilt danach als ausgelassen.
 function deleteSet(data, args = {}, ctx = {}) {
   const { index, training, setIndex } = findSet(data, args, 'deleteSet');
   const trainings = [...data.trainings];
   trainings[index] = { ...training, sets: training.sets.filter((_, i) => i !== setIndex) };
   return { ...data, trainings };
+}
+
+// „+ Übung für heute“ (FR-6a): holt eine Katalog-Übung nur ins laufende Training; der Plan bleibt unverändert.
+// Ziel und Modus werden wie beim Start kopiert. Steht die Übung schon im Training, ändert sich nichts.
+function addTrainingExercise(data, args = {}, ctx = {}) {
+  const { exerciseId } = args;
+  if (typeof exerciseId !== 'string' || !exerciseId) throw new TypeError('addTrainingExercise: exerciseId fehlt');
+  if (Array.isArray(ctx.catalog) && !findExercise(ctx.catalog, exerciseId)) {
+    throw new Error(`addTrainingExercise: Übung ${exerciseId} steht nicht im Katalog`);
+  }
+  const training = runningTraining(data);
+  if (!training) throw new Error('addTrainingExercise: kein laufendes Training');
+  if (args.trainingId !== undefined && args.trainingId !== training.id) throw new Error('addTrainingExercise: Training läuft nicht');
+  if ((training.exerciseIds || []).includes(exerciseId)) return data;
+  const { sets, target, mode } = exerciseSettings(data, ctx.catalog, exerciseId);
+  const next = {
+    ...training,
+    exerciseIds: [...(training.exerciseIds || []), exerciseId],
+    extraExerciseIds: [...(training.extraExerciseIds || []), exerciseId],
+    goals: { ...(training.goals || {}), [exerciseId]: { sets, target, mode } },
+  };
+  return { ...data, trainings: data.trainings.map((t) => (t === training ? next : t)) };
+}
+
+// Öffnet ein beendetes Training wieder (FR-30): es läuft weiter, Datum bleibt; die Zeit, in der es beendet war,
+// zählt nicht zur Dauer (pausedMs). Wirft, wenn ein anderes Training läuft.
+function reopenTraining(data, args = {}, ctx = {}) {
+  if (typeof ctx.now !== 'number') throw new TypeError('reopenTraining: now fehlt');
+  const index = data.trainings.findIndex((t) => t.id === args.trainingId);
+  if (index < 0) throw new Error(`reopenTraining: Training ${args.trainingId} gibt es nicht`);
+  const training = data.trainings[index];
+  if (training.endedAt === null) throw new Error('reopenTraining: Training läuft schon');
+  if (runningTraining(data)) throw new Error('reopenTraining: ein anderes Training läuft');
+  const paused = (Number.isFinite(training.pausedMs) ? training.pausedMs : 0) + Math.max(0, ctx.now - training.endedAt);
+  const trainings = [...data.trainings];
+  trainings[index] = { ...training, pausedMs: paused, reopenedAt: ctx.now, endedAt: null, autoEnded: false };
+  return { ...data, trainings };
+}
+
+// Löscht ein beendetes Training ganz (FR-29); bei einem laufenden wirft es.
+function deleteTraining(data, args = {}) {
+  const training = data.trainings.find((t) => t.id === args.trainingId);
+  if (!training) throw new Error(`deleteTraining: Training ${args.trainingId} gibt es nicht`);
+  if (training.endedAt === null) throw new Error('deleteTraining: Training läuft noch');
+  const settings = data.settings.backupPostponedTrainingId === training.id ? { ...data.settings, backupPostponedTrainingId: null } : data.settings;
+  return { ...data, settings, trainings: data.trainings.filter((t) => t !== training) };
 }
 
 // Lernt ein Gewicht als Stufe der Gewichtsleiter (AD-13): auf 0,25 kg gerundet, aufsteigend, ohne Doppel.
@@ -199,6 +248,25 @@ function addLadderStep(data, args = {}, ctx = {}) {
   if (ladder.includes(weight)) return data;
   const next = [...ladder, weight].sort((a, b) => a - b);
   return { ...data, exercises: { ...data.exercises, [exerciseId]: { ...own, ladder: next } } };
+}
+
+// Schritte bei + und − (FR-13, AD-13): 'ladder' (Standard, nicht gespeichert) oder 'kg1'.
+function setStepMode(data, args = {}, ctx = {}) {
+  const { exerciseId, step } = args;
+  const entry = findExercise(ctx.catalog, exerciseId);
+  if (typeof exerciseId !== 'string' || !exerciseId || (Array.isArray(ctx.catalog) && !entry)) {
+    throw new Error(`setStepMode: Übung ${exerciseId} gibt es nicht`);
+  }
+  if (Array.isArray(ctx.catalog) && !hasWeight(entry)) throw new Error('setStepMode: Übung ohne Gewicht');
+  if (step !== 'ladder' && step !== 'kg1') throw new TypeError('setStepMode: ladder oder kg1');
+  const own = data.exercises[exerciseId] && typeof data.exercises[exerciseId] === 'object' ? data.exercises[exerciseId] : {};
+  const next = { ...own };
+  if (step === 'kg1') next.step = 'kg1';
+  else delete next.step;
+  const exercises = { ...data.exercises };
+  if (Object.keys(next).length) exercises[exerciseId] = next;
+  else delete exercises[exerciseId];
+  return { ...data, exercises };
 }
 
 // Schalter „Auto-Sperre / Bleibt an“ (FR-20): bleibt über Trainings hinweg gespeichert.
@@ -330,6 +398,10 @@ function postponeBackup(data, args = {}) {
 }
 
 export const actions = Object.freeze({
+  deleteTraining,
+  addTrainingExercise,
+  setStepMode,
+  reopenTraining,
   markBackedUp,
   replaceData,
   postponeBackup,

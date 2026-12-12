@@ -84,3 +84,9 @@ export function shortDate(ms) {
   if (Number.isNaN(d.getTime())) return '';
   return `${d.getDate()}.${d.getMonth() + 1}.`;
 }
+
+// Satz mit Markierung, wenn er als Fehleingabe nicht zählt (FR-31): Symbol und Text.
+export function setWithFlag(set, excluded) {
+  const text = escapeHtml(setShort(set));
+  return excluded ? `${text} <span class="outlier">? zählt nicht</span>` : text;
+}

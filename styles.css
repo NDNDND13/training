@@ -2193,3 +2193,86 @@ button.set-tile {
   width: 100%;
   height: 56px;
 }
+
+/* Trainingstag bearbeiten (FR-15): Satz-Kacheln mit grauem Rand und ✎ */
+.dedit {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+}
+
+.dtiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.dtile {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--touch-min);
+  padding: 0 var(--space-3);
+  border: var(--border) solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-control);
+  color: var(--ink-primary);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dtile__pen {
+  line-height: 0;
+  color: var(--ink-secondary);
+}
+
+.day-done {
+  width: auto;
+  height: 48px;
+  padding: 0 var(--space-5);
+  font-size: var(--fs-button-small);
+}
+
+/* Trainingstag: Bearbeiten und Weitertrainieren nebeneinander (FR-30) */
+.day-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.day-hint {
+  margin-bottom: var(--space-3);
+}
+
+/* Kraft-Entwicklung: „seit Beginn“ und „letzte 4 Wochen“ (FR-23) */
+.trend__since {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.trend__recent {
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+/* Fehleingabe (FR-31): Symbol und Text, nicht nur Farbe */
+.outlier {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+/* Spontane Übung (FR-6a): Zusatz „nur heute“ als Text */
+.today-note {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}

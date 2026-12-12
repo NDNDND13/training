@@ -4,7 +4,7 @@
 import { findExercise, hasWeight, displayChip } from '../../domain/exercises.js';
 import { exerciseHistory, exerciseMetrics, averageWeight, totalAmount } from '../../domain/progress.js';
 import { HISTORY_ROUTE } from '../../domain/ui-state.js';
-import { escapeHtml, formatKg, setShort, shortDate } from '../format.js';
+import { escapeHtml, formatKg, setWithFlag, shortDate } from '../format.js';
 import { arrowHtml } from '../arrows.js';
 import { lineChart } from '../chart.js';
 import { dayTitle } from './day.js';
@@ -39,9 +39,9 @@ export function render(view, { exerciseId, back }) {
     tile(m.amount.secs ? 'Sekunden' : 'Wiederholungen', m.amount, (v) => plain(v, unit), hasPrev);
 
   const hist = exerciseHistory(view.data, exerciseId);
-  const byWeight = weighted && hist.some((h) => averageWeight(h.sets) !== null);
+  const byWeight = weighted && hist.some((h) => averageWeight(h.counted) !== null);
   const points = hist
-    .map((h) => ({ x: h.training.startedAt, y: byWeight ? averageWeight(h.sets) : totalAmount(h.sets) }))
+    .map((h) => ({ x: h.training.startedAt, y: byWeight ? averageWeight(h.counted) : totalAmount(h.counted) }))
     .filter((p) => p.y !== null);
   const chartTitle = byWeight ? 'Durchschnittsgewicht in kg' : m.amount.secs ? 'Sekunden je Training' : 'Wiederholungen je Training';
   const chart =
@@ -60,7 +60,7 @@ export function render(view, { exerciseId, back }) {
     .map(
       (h) =>
         `<li class="recent-row"><span class="recent-row__date">${dayTitle(h.training.startedAt)}</span>` +
-        `<span class="recent-row__sets">${h.sets.map((s) => escapeHtml(setShort(s))).join(' · ')}</span></li>`
+        `<span class="recent-row__sets">${h.sets.map((s) => setWithFlag(s, !h.counted.includes(s))).join(' · ')}</span></li>`
     )
     .join('');
 

@@ -47,17 +47,32 @@ function lastActivity(training) {
   return sets.reduce((max, s) => (s.at > max ? s.at : max), sets[0].at);
 }
 
-// AD-12: beendet ein laufendes Training, dessen letzte Aktivität mehr als 3 h zurückliegt.
-// Gibt dasselbe Objekt zurück, wenn nichts zu tun ist.
+// Bezugszeit für das automatische Ende (AD-12): letzter Satz bzw. Wiederöffnen, was später war.
+function referenceTime(training) {
+  const last = lastActivity(training);
+  return Number.isFinite(training.reopenedAt) ? Math.max(last, training.reopenedAt) : last;
+}
+
+// Dauer eines Trainings in ms (AD-3) – die einzige Dauerberechnung: endedAt − startedAt − pausedMs.
+// Für ein laufendes Training zählt `now` als Ende.
+export function trainingDuration(training, now = null) {
+  if (!training) return 0;
+  const end = training.endedAt ?? now ?? training.startedAt;
+  const paused = Number.isFinite(training.pausedMs) ? training.pausedMs : 0;
+  return Math.max(0, end - training.startedAt - paused);
+}
+
+// AD-12: beendet ein laufendes Training, dessen Bezugszeit (letzter Satz bzw. Wiederöffnen) mehr als 3 h
+// zurückliegt. Gibt dasselbe Objekt zurück, wenn nichts zu tun ist.
 export function reconcile(data, now) {
   const trainings = trainingsOf(data);
   let changed = false;
   const next = trainings.map((t) => {
     if (!t || t.endedAt !== null) return t;
-    const last = lastActivity(t);
+    const last = referenceTime(t);
     if (!(now - last > AUTO_END_MS)) return t;
     changed = true;
-    return { ...t, endedAt: last, autoEnded: true };
+    return dropEmptyExtras({ ...t, endedAt: last, autoEnded: true });
   });
   return changed ? { ...data, trainings: next } : data;
 }
@@ -72,4 +87,27 @@ export function skippedStreak(data, planId, exerciseId, beforeStartedAt) {
     .slice(0, SKIP_STREAK);
   if (last.length < SKIP_STREAK) return false;
   return last.every((t) => Array.isArray(t.exerciseIds) && t.exerciseIds.includes(exerciseId) && !isDone(t, exerciseId));
+}
+
+// Spontane Übungen (FR-6a): beim Beenden verschwinden Übungen aus `extraExerciseIds`, die keinen Satz haben;
+// sie zählen dann nicht als ausgelassen. Gibt dasselbe Objekt zurück, wenn nichts zu tun ist.
+export function dropEmptyExtras(training) {
+  const extras = Array.isArray(training.extraExerciseIds) ? training.extraExerciseIds : [];
+  const empty = extras.filter((id) => !isDone(training, id));
+  if (!empty.length) return training;
+  const goals = { ...(training.goals || {}) };
+  for (const id of empty) delete goals[id];
+  return {
+    ...training,
+    exerciseIds: (training.exerciseIds || []).filter((id) => !empty.includes(id)),
+    extraExerciseIds: extras.filter((id) => !empty.includes(id)),
+    goals,
+  };
+}
+
+// Übungen, die nur in diesem Training dazukamen und noch keinen Satz haben, zählen nicht als offen/ausgelassen.
+export function plannedExerciseIds(training) {
+  const extras = Array.isArray(training && training.extraExerciseIds) ? training.extraExerciseIds : [];
+  const ids = training && Array.isArray(training.exerciseIds) ? training.exerciseIds : [];
+  return ids.filter((id) => !extras.includes(id) || isDone(training, id));
 }

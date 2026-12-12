@@ -1,8 +1,9 @@
 // Kraft-Entwicklung (FR-23, EXPERIENCE.md „Trend-Block“) und Leistungskarte – nur berechnet (AD-4).
-// Je Übung mit Gewicht und mindestens 2 Trainings: aktuelles Ø-Gewicht ÷ Ø-Gewicht des ersten Trainings − 1;
-// davon der Mittelwert über alle diese Übungen.
+// Je Übung mit Gewicht und mindestens 2 Trainings (Fehleingaben zählen nicht, FR-31): Start = Mittel der
+// Ø-Gewichte der ersten k Trainings, Jetzt = der letzten k, k = min(3, ⌊n/2⌋), mindestens 1;
+// Veränderung = Jetzt ÷ Start − 1; davon der Mittelwert über alle diese Übungen.
 
-import { exerciseHistory, averageWeight, compareExercise, trainingExerciseIds } from './progress.js';
+import { exerciseHistory, averageWeight, compareExercise, trainingExerciseIds, countedSetsIn } from './progress.js';
 import { setsOf, previousTrainingFor } from './training.js';
 import { weekStart, localDay } from './dates.js';
 
@@ -16,18 +17,28 @@ function exerciseIdsWithSets(data) {
   return [...ids];
 }
 
+export const STRENGTH_MAX_K = 3;
+const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
+
+// Start und Jetzt aus den Ø-Gewichten einer Übung (zeitlich aufsteigend), oder null unter 2 Trainings.
+export function strengthWindow(averages) {
+  const n = averages.length;
+  if (n < 2) return null;
+  const k = Math.max(1, Math.min(STRENGTH_MAX_K, Math.floor(n / 2)));
+  return { first: mean(averages.slice(0, k)), current: mean(averages.slice(n - k)) };
+}
+
 // Beiträge der Übungen bis einschließlich Zeitpunkt `asOf`: [{ exerciseId, first, current, change }].
 export function strengthParts(data, asOf = Infinity) {
   const parts = [];
   for (const id of exerciseIdsWithSets(data)) {
     const hist = exerciseHistory(data, id)
       .filter((h) => h.training.startedAt <= asOf)
-      .map((h) => averageWeight(h.sets))
+      .map((h) => averageWeight(h.counted))
       .filter((w) => w !== null && w > 0);
-    if (hist.length < 2) continue;
-    const first = hist[0];
-    const current = hist[hist.length - 1];
-    parts.push({ exerciseId: id, first, current, change: current / first - 1 });
+    const win = strengthWindow(hist);
+    if (!win) continue;
+    parts.push({ exerciseId: id, first: win.first, current: win.current, change: win.current / win.first - 1 });
   }
   return parts.sort((a, b) => b.change - a.change);
 }
@@ -68,7 +79,8 @@ export function strengthSummary(data, now) {
   if (value === null) return null;
   const series = strengthSeries(data, now);
   const earlier = strengthValue(data, now - TREND_WINDOW_MS) ?? (series.length ? series[0].y : value);
-  return { value, arrow: changeArrow(value, earlier), series, parts: strengthParts(data, now) };
+  // „letzte 4 Wochen“: Veränderung des Werts gegenüber vor 4 Wochen (Prozentpunkte).
+  return { value, arrow: changeArrow(value, earlier), recent: value - earlier, series, parts: strengthParts(data, now) };
 }
 
 // Leistungskarte (Start): Übungen besser in den letzten 30 Tagen und Zahl der Trainings.
@@ -87,7 +99,7 @@ export function last30(data, now) {
   let better = 0;
   for (const [id, t] of latest) {
     const prev = previousTrainingFor(data, id, t.startedAt);
-    if (prev && compareExercise(setsOf(prev, id), setsOf(t, id)) === 'up') better += 1;
+    if (prev && compareExercise(countedSetsIn(data, prev, id), countedSetsIn(data, t, id)) === 'up') better += 1;
   }
   const fromKey = localDay(from);
   const toKey = localDay(now);

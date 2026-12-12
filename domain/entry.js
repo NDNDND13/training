@@ -38,17 +38,20 @@ export const WEIGHT_STEP = 2.5;
 const roundQuarter = (n) => Math.round(n * 4) / 4;
 
 // AD-13: nächster Wert für +/−, Erhöhung und Rückstufung. `dir` +1 oder −1.
-// Nächste Stufe der aufsteigenden Leiter in Richtung `dir`, die echt größer bzw. kleiner ist;
-// sonst ±2,5 kg; nie unter 0. Ohne Gewicht: +1 → kleinste Stufe bzw. 2,5, −1 → null.
-export function stepWeight(ladder, weight, dir) {
+// step 'ladder' (Standard): nächste Stufe der aufsteigenden Leiter in Richtung `dir`, die echt größer bzw.
+// kleiner ist; sonst ±2,5 kg. step 'kg1': nächstes volles Kilogramm in Richtung `dir` (41 → 42, 41,5 → 42,
+// 40 → 39). Nie unter 0. Ohne Gewicht: +1 → kleinste Stufe bzw. 2,5 (1 kg bei 'kg1'), −1 → null.
+export const STEP_MODES = Object.freeze(['ladder', 'kg1']);
+export function stepWeight(ladder, weight, dir, step = 'ladder') {
   const steps = (Array.isArray(ladder) ? ladder : [])
     .filter((w) => typeof w === 'number' && Number.isFinite(w) && w > 0)
     .sort((a, b) => a - b);
   const d = dir < 0 ? -1 : 1;
   if (weight === null || weight === undefined || !Number.isFinite(weight)) {
     if (d < 0) return null;
-    return roundQuarter(steps.length ? steps[0] : WEIGHT_STEP);
+    return roundQuarter(steps.length ? steps[0] : step === 'kg1' ? 1 : WEIGHT_STEP);
   }
+  if (step === 'kg1') return Math.max(0, d > 0 ? Math.floor(weight + 1e-9) + 1 : Math.ceil(weight - 1e-9) - 1);
   const next = d > 0 ? steps.find((w) => w > weight) : [...steps].reverse().find((w) => w < weight);
   const value = next !== undefined ? next : weight + d * WEIGHT_STEP;
   return Math.max(0, roundQuarter(value));

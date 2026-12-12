@@ -33,13 +33,25 @@ export function migrate(raw) {
   if (version !== undefined && version > SCHEMA_VERSION) throw new NewerVersionError(version);
 
   const empty = createEmptyData();
+  const trainings = Array.isArray(raw.trainings) ? raw.trainings.map(upgradeTraining) : empty.trainings;
   return {
     ...raw,
     schemaVersion: SCHEMA_VERSION,
     settings: { ...empty.settings, ...(isPlainObject(raw.settings) ? raw.settings : {}) },
     exercises: isPlainObject(raw.exercises) ? { ...raw.exercises } : empty.exercises,
     plans: Array.isArray(raw.plans) ? [...raw.plans] : empty.plans,
-    trainings: Array.isArray(raw.trainings) ? [...raw.trainings] : empty.trainings,
+    trainings,
     homeChecks: Array.isArray(raw.homeChecks) ? [...raw.homeChecks] : empty.homeChecks,
+  };
+}
+
+// Version 1 → 2 (Epic 6): Standardwerte für Wiederöffnen und spontane Übungen; Vorhandenes bleibt.
+function upgradeTraining(t) {
+  if (!isPlainObject(t)) return t;
+  return {
+    ...t,
+    pausedMs: Number.isFinite(t.pausedMs) && t.pausedMs >= 0 ? t.pausedMs : 0,
+    reopenedAt: Number.isFinite(t.reopenedAt) ? t.reopenedAt : null,
+    extraExerciseIds: Array.isArray(t.extraExerciseIds) ? t.extraExerciseIds.filter((id) => typeof id === 'string') : [],
   };
 }

@@ -8,11 +8,13 @@ export const DEFAULT_ROUTE = '#/start';
 export const PLANS_ROUTE = '#/plaene';
 export const MAIN_ROUTES = Object.freeze(['#/start', '#/verlauf', '#/plaene']);
 export const TRAINING_ROUTE = '#/training';
+// Auswahl „+ Übung für heute“ (FR-6a), nur während eines Trainings.
+export const TODAY_PICKER_ROUTE = '#/training/heute';
 
 const PLAN_ROUTE_RE = /^#\/plan\/([^/]+)(\/hinzufuegen)?$/;
 const ENTRY_ROUTE_RE = /^#\/erfassung\/([^/]+)$/;
 const BALANCE_ROUTE_RE = /^#\/bilanz\/([^/]+)$/;
-const DAY_ROUTE_RE = /^#\/tag\/([^/]+)$/;
+const DAY_ROUTE_RE = /^#\/tag\/([^/]+)(\/bearbeiten)?$/;
 const PROGRESS_ROUTE_RE = /^#\/fortschritt\/([^/?]+)(?:\?zurueck=(.+))?$/;
 export const HISTORY_ROUTE = '#/verlauf';
 export const STRENGTH_ROUTE = '#/kraft';
@@ -23,7 +25,7 @@ export const planRoute = (planId) => `#/plan/${encodeURIComponent(planId)}`;
 export const pickerRoute = (planId) => `${planRoute(planId)}/hinzufuegen`;
 export const entryRoute = (exerciseId) => `#/erfassung/${encodeURIComponent(exerciseId)}`;
 export const balanceRoute = (trainingId) => `#/bilanz/${encodeURIComponent(trainingId)}`;
-export const dayRoute = (trainingId) => `#/tag/${encodeURIComponent(trainingId)}`;
+export const dayRoute = (trainingId, edit = false) => `#/tag/${encodeURIComponent(trainingId)}${edit ? '/bearbeiten' : ''}`;
 // Fortschritt einer Übung; `back` ist die Seite, zu der „‹ Zurück“ führt.
 export const progressRoute = (exerciseId, back) =>
   `#/fortschritt/${encodeURIComponent(exerciseId)}${back ? `?zurueck=${encodeURIComponent(back)}` : ''}`;
@@ -43,6 +45,8 @@ function decode(part) {
 const EXERCISE_ROUTE_RE = /^#\/uebung\/([^/]+)$/;
 const HOME_ROUTE_RE = /^#\/heim\/([^/]+)$/;
 
+export { editSheetOf };
+
 export function parseRoute(route) {
   if (route === '#/verlauf') return { screen: 'verlauf' };
   if (route === STRENGTH_ROUTE) return { screen: 'kraft' };
@@ -50,7 +54,7 @@ export function parseRoute(route) {
   if (route === BACKUP_ROUTE) return { screen: 'sicherung' };
   if (typeof route === 'string') {
     const d = route.match(DAY_ROUTE_RE);
-    if (d && decode(d[1])) return { screen: 'tag', trainingId: decode(d[1]) };
+    if (d && decode(d[1])) return { screen: 'tag', trainingId: decode(d[1]), edit: Boolean(d[2]) };
     const p = route.match(PROGRESS_ROUTE_RE);
     if (p && decode(p[1])) return { screen: 'fortschritt', exerciseId: decode(p[1]), back: p[2] ? decode(p[2]) : null };
     const x = route.match(EXERCISE_ROUTE_RE);
@@ -60,6 +64,7 @@ export function parseRoute(route) {
   }
   if (route === '#/plaene') return { screen: 'plaene' };
   if (route === TRAINING_ROUTE) return { screen: 'training' };
+  if (route === TODAY_PICKER_ROUTE) return { screen: 'today-picker' };
   const b = typeof route === 'string' ? route.match(BALANCE_ROUTE_RE) : null;
   const trainingId = b ? decode(b[1]) : null;
   if (trainingId) return { screen: 'bilanz', trainingId };
@@ -80,8 +85,9 @@ export function normalizeRoute(hash, data) {
   const route = hash.trim();
   if (MAIN_ROUTES.includes(route)) return route;
   const parsed = parseRoute(route);
-  if (parsed.screen === 'training' || parsed.screen === 'entry') {
+  if (parsed.screen === 'training' || parsed.screen === 'entry' || parsed.screen === 'today-picker') {
     if (data && Array.isArray(data.trainings) && !runningTraining(data)) return DEFAULT_ROUTE;
+    if (parsed.screen === 'today-picker') return TODAY_PICKER_ROUTE;
     return parsed.screen === 'training' ? TRAINING_ROUTE : entryRoute(parsed.exerciseId);
   }
   if (parsed.screen === 'kraft' || parsed.screen === 'uebungen' || parsed.screen === 'sicherung') return route;
@@ -90,7 +96,7 @@ export function normalizeRoute(hash, data) {
       const t = data.trainings.find((x) => x.id === parsed.trainingId);
       if (!t || t.endedAt === null) return HISTORY_ROUTE;
     }
-    return dayRoute(parsed.trainingId);
+    return dayRoute(parsed.trainingId, parsed.edit);
   }
   if (parsed.screen === 'fortschritt') {
     const back = parsed.back ? normalizeRoute(parsed.back, data) : null;
@@ -158,6 +164,9 @@ function sanitizeSheet(raw) {
   if (raw.sheet === 'edit-set' && typeof raw.setId === 'string' && Number.isInteger(raw.setNo)) {
     const out = { kind: 'sheet', sheet: 'edit-set', setId: raw.setId, setNo: raw.setNo, weighted: raw.weighted === true, mode: raw.mode === 'secs' ? 'secs' : 'reps' };
     for (const f of NUM_FIELDS) out[f] = numOrNull(raw[f]);
+    // Im Bearbeiten-Modus des Trainingstags (beendetes Training) kennt das Blatt Training und Übung selbst.
+    if (typeof raw.trainingId === 'string' && raw.trainingId) out.trainingId = raw.trainingId;
+    if (typeof raw.exerciseId === 'string' && raw.exerciseId) out.exerciseId = raw.exerciseId;
     return out;
   }
   if (raw.sheet === 'rename' && typeof raw.planId === 'string' && raw.planId) {
@@ -383,7 +392,7 @@ export const uiActions = Object.freeze({
     const dir = Number(args.dir);
     if (dir !== 1 && dir !== -1) throw new TypeError('ui.adjustWeight braucht dir ±1');
     const cur = editorValues(ui, 'ui.adjustWeight');
-    return withEditorValues(ui, { weight: stepWeight(args.ladder, cur.weight, dir) });
+    return withEditorValues(ui, { weight: stepWeight(args.ladder, cur.weight, dir, args.step === 'kg1' ? 'kg1' : 'ladder') });
   },
   // Gewicht direkt setzen (Zifferntastatur „OK“).
   'ui.setWeight'(ui, args = {}) {

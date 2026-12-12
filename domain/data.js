@@ -1,6 +1,6 @@
 // Form des Datendokuments (AD-3). Felder werden nur ergänzt, nie umgedeutet.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export function createEmptySettings() {
   return { wakeMode: 'auto', lastBackupAt: null, backupPostponedTrainingId: null };

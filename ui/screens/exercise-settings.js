@@ -1,5 +1,5 @@
 // „Übungs-Einstellungen“ (#/uebung/<id>, FR-4, FR-13, FR-25): Piktogramm + Muskeln, Ziel (+/−),
-// „Gemessen in“, Gewichtsleiter (Stufen mit Dialog zum Entfernen, „+ Stufe“ über die Zifferntastatur),
+// „Gemessen in“, „Schritte bei + und −“, Gewichtsleiter (Stufen mit Dialog zum Entfernen, „+ Stufe“ über die Zifferntastatur),
 // Geräte-Notiz, „Fortschritt ansehen ›“. Änderungen gelten sofort.
 
 import { findExercise, hasWeight, displayChip, exerciseSettings } from '../../domain/exercises.js';
@@ -20,6 +20,12 @@ function goalLine(label, value, field, id) {
 function modeButton(id, mode, current, label) {
   const on = mode === current;
   return `<button type="button" class="mode-button${on ? ' mode-button--on' : ''}" data-action="setMode" data-exercise-id="${id}" data-mode="${mode}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
+}
+
+// Schritte bei + und − (FR-13): „Gelernte Stufen“ | „1 kg“, gewählter mit ✓ und gelbem Rand wie „Gemessen in“.
+function stepButton(id, step, current, label) {
+  const on = step === current;
+  return `<button type="button" class="mode-button${on ? ' mode-button--on' : ''}" data-action="setStepMode" data-exercise-id="${id}" data-step="${step}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
 }
 
 export function render(view, { exerciseId }) {
@@ -48,6 +54,9 @@ export function render(view, { exerciseId }) {
     `<h2 class="section-title">Ziel</h2><div class="settings-card">${goalLine('Sätze', s.sets, 'sets', id)}${goalLine(s.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', s.target, 'target', id)}` +
     `<p class="sheet__hint">Gilt in allen Plänen.</p></div>` +
     `<h2 class="section-title">Gemessen in</h2><div class="mode-row">${modeButton(id, 'reps', s.mode, 'Wiederholungen')}${modeButton(id, 'secs', s.mode, 'Sekunden')}</div>` +
+    (hasWeight(entry)
+      ? `<h2 class="section-title">Schritte bei + und −</h2><div class="mode-row">${stepButton(id, 'ladder', s.step, 'Gelernte Stufen')}${stepButton(id, 'kg1', s.step, '1 kg')}</div>`
+      : '') +
     `<h2 class="section-title">Gewichtsleiter</h2>${ladder}` +
     `<h2 class="section-title">Geräte-Notiz</h2>${note}` +
     `<button type="button" class="plan-card plan-card--button settings-progress" data-action="ui.navigate" data-route="${escapeHtml(progressRoute(entry.id, exerciseSettingsRoute(entry.id)))}"><span class="plan-card__name">Fortschritt ansehen</span><span class="plan-card__right">›</span></button></section>`
