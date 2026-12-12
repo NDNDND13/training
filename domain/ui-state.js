@@ -127,6 +127,26 @@ export function normalizeRoute(hash, data) {
   return canonical;
 }
 
+// Schutz vor Fehltipps (Wunsch Nik): Nach jedem Bildschirmwechsel – neue Seite, neues Blatt, neuer Dialog,
+// Ziffernblock auf/zu – nimmt die App für INPUT_GUARD_MS keinen Tipp an. 300 ms liegen knapp über der
+// einfachen Reaktionszeit auf ein Bild (rund 250 ms): ein Tipp, der beim Wechsel schon unterwegs war, verpufft;
+// wer den neuen Knopf gesehen hat und dann tippt, merkt keine Verzögerung.
+export const INPUT_GUARD_MS = 300;
+
+// Was als „neuer Bildschirm“ zählt: Route plus Art des obersten Overlays. Eingaben im selben Bildschirm
+// (Ziffern im Ziffernblock, + / −, Satz fertig) ändern den Schlüssel nicht; die Bestätigung (toast) zählt nicht.
+export function screenKey(ui) {
+  if (!ui) return '';
+  const o = ui.overlay;
+  const top = !o || o.kind === 'toast' ? '' : `${o.kind}:${o.sheet ?? o.dialog ?? o.target ?? ''}`;
+  return `${ui.route}|${top}`;
+}
+
+// Darf ein Tipp zur Zeit `now` zählen? `changedAt` ist der Zeitpunkt des letzten Bildschirmwechsels.
+export function acceptsInput(now, changedAt, guardMs = INPUT_GUARD_MS) {
+  return !(Number.isFinite(changedAt) && now - changedAt < guardMs);
+}
+
 export function createEmptyUi() {
   return { route: DEFAULT_ROUTE, entry: null, timer: null, overlay: null };
 }

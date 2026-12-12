@@ -4,9 +4,9 @@ import { createStore, indexedDbAdapter } from './shell/store.js';
 import { loadCatalog } from './shell/catalog.js';
 import { now, newId } from './shell/clock.js';
 import { actions } from './domain/actions.js';
-import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, BACKUP_ROUTE, PLANS_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE } from './domain/ui-state.js';
+import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, screenKey, acceptsInput, BACKUP_ROUTE, PLANS_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE, DEFAULT_ROUTE } from './domain/ui-state.js';
 import { prefill, nextSetNo, entryState } from './domain/entry.js';
-import { runningTraining } from './domain/training.js';
+import { runningTraining, isEmptyTraining, autoEndedEmpty } from './domain/training.js';
 import { suggestion } from './domain/progress.js';
 import { findExercise, hasWeight, exerciseSettings } from './domain/exercises.js';
 import { parseKg } from './ui/format.js';
@@ -29,6 +29,9 @@ let catalog = [];
 const scrollByRoute = new Map();
 let renderedRoute = null;
 const wake = createWakeLock();
+// Schutz vor Fehltipps: Zeitpunkt des letzten Bildschirmwechsels (performance.now, nur für die Sperre).
+let renderedScreen = null;
+let screenChangedAt = -Infinity;
 
 function render() {
   const { data, ui, saveFailed } = store.getState();
@@ -37,6 +40,11 @@ function render() {
   if (location.hash !== ui.route) history.replaceState(null, '', ui.route);
   window.scrollTo(0, scrollByRoute.get(ui.route) ?? 0);
   renderedRoute = ui.route;
+  const key = screenKey(ui);
+  if (key !== renderedScreen) {
+    renderedScreen = key;
+    screenChangedAt = performance.now();
+  }
   focusNameField();
   syncStage(root, catalog); // Piktogramm-Animation nur auf der Erfassung (eigenes Element)
   syncTimer(root, now); // Timer-Ziffern zählen in ihrem eigenen Element
@@ -160,10 +168,14 @@ async function startTraining(planId) {
 // Auto-Ende prüfen (AD-12), dann die Route mit den aktuellen Daten prüfen:
 // Checkliste oder Erfassung ohne laufendes Training führen zum Start.
 async function reconcileAndCheckRoute(preferredRoute) {
+  const before = store.getState().data;
   await store.dispatch('reconcileTrainings');
   const { data, ui } = store.getState();
   const route = normalizeRoute(preferredRoute ?? ui.route, data);
   if (route !== ui.route) await store.dispatch('ui.navigate', { route });
+  // Gerade ohne Satz automatisch beendet: einmal fragen, ob es gelöscht werden soll.
+  const empty = autoEndedEmpty(before, data);
+  if (empty) await openDialog({ dialog: 'empty-training', trainingId: empty.id }, null);
 }
 
 function onVisibilityChange() {
@@ -308,6 +320,14 @@ const CONFIRMS = {
     const training = runningTraining(store.getState().data);
     await store.dispatch('ui.closeAll');
     if (!training) return;
+    if (isEmptyTraining(training)) {
+      const gone = await store.dispatch('discardTraining', { trainingId: training.id });
+      if (gone) {
+        await store.dispatch('ui.resetTraining');
+        await navigate(DEFAULT_ROUTE);
+      }
+      return;
+    }
     const ok = await store.dispatch('endTraining', { trainingId: training.id });
     if (!ok) return;
     await store.dispatch('ui.resetTraining');
@@ -323,6 +343,10 @@ const CONFIRMS = {
       await store.dispatch('ui.clearPlanned');
       if (ui.entry) await openEntry(ui.entry.exerciseId);
     }
+  },
+  async 'empty-training'(o) {
+    await store.dispatch('deleteTraining', { trainingId: o.trainingId });
+    await store.dispatch('ui.closeAll');
   },
   async 'delete-training'(o) {
     const ok = await store.dispatch('deleteTraining', { trainingId: o.trainingId });
@@ -471,6 +495,8 @@ function onClick(event) {
   const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
   if (!target || !root.contains(target)) return;
   event.preventDefault();
+  // Kurz nach einem Bildschirmwechsel zählt kein Tipp (INPUT_GUARD_MS).
+  if (!acceptsInput(performance.now(), screenChangedAt)) return;
   // Während der Bestätigung zählt kein Tipp (auch nicht auf „Übung fertig“ darunter, AD-15).
   const overlay = store.getState().ui.overlay;
   if (overlay && overlay.kind === 'toast') return;

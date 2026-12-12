@@ -3,7 +3,7 @@
 // Nie mutieren, immer eine Kopie zurückgeben; bei ungültigen Argumenten werfen.
 
 import { findExercise, exerciseSettings, hasWeight } from './exercises.js';
-import { runningTraining, reconcile, setsOf, dropEmptyExtras } from './training.js';
+import { runningTraining, reconcile, setsOf, dropEmptyExtras, isEmptyTraining } from './training.js';
 import { localDay } from './dates.js';
 import { parseBackup, restoredData } from './backup.js';
 
@@ -221,6 +221,15 @@ function reopenTraining(data, args = {}, ctx = {}) {
   return { ...data, trainings };
 }
 
+// „Training beenden“ ohne einen einzigen Satz: das laufende Training wird verworfen statt beendet;
+// es erscheint nie im Verlauf und zählt nicht als ausgelassen. Wirft, sobald es einen Satz hat.
+function discardTraining(data, args = {}) {
+  const training = runningTraining(data);
+  if (!training || training.id !== args.trainingId) throw new Error('discardTraining: Training läuft nicht');
+  if (!isEmptyTraining(training)) throw new Error('discardTraining: Training hat schon Sätze');
+  return { ...data, trainings: data.trainings.filter((t) => t !== training) };
+}
+
 // Löscht ein beendetes Training ganz (FR-29); bei einem laufenden wirft es.
 function deleteTraining(data, args = {}) {
   const training = data.trainings.find((t) => t.id === args.trainingId);
@@ -399,6 +408,7 @@ function postponeBackup(data, args = {}) {
 
 export const actions = Object.freeze({
   deleteTraining,
+  discardTraining,
   addTrainingExercise,
   setStepMode,
   reopenTraining,

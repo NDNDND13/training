@@ -3,7 +3,8 @@
 // oder darüber, wenn der Tipp in der unteren Bildschirmhälfte war (flip). Texte je Dialog in DIALOGS.
 
 import { escapeHtml, formatKg } from './format.js';
-import { runningTraining, doneCount, plannedExerciseIds } from '../domain/training.js';
+import { runningTraining, doneCount, plannedExerciseIds, isEmptyTraining } from '../domain/training.js';
+import { weekdayShort } from '../domain/dates.js';
 
 // Je Dialog: (overlay, view) → { title, body, safe, danger }.
 const DIALOGS = {
@@ -48,6 +49,15 @@ const DIALOGS = {
   },
   'end-training': (o, view) => {
     const t = runningTraining(view.data);
+    // Noch kein Satz: Beenden ergäbe nur ein leeres Training – stattdessen Löschen anbieten.
+    if (t && isEmptyTraining(t)) {
+      return {
+        title: 'Training löschen?',
+        body: 'Noch kein Satz gespeichert. Das Training erscheint nicht im Verlauf.',
+        safe: 'Weiter trainieren',
+        danger: 'Training löschen',
+      };
+    }
     const total = t ? plannedExerciseIds(t).length : 0;
     const done = t ? doneCount(t) : 0;
     const skipped = total - done;
@@ -64,6 +74,17 @@ const DIALOGS = {
     safe: 'Behalten',
     danger: 'Satz löschen',
   }),
+  'empty-training': (o, view) => {
+    const t = view.data.trainings.find((x) => x.id === o.trainingId);
+    const d = t ? new Date(t.startedAt) : null;
+    const when = t ? ` vom ${weekdayShort(t.startedAt)} ${d.getDate()}.${d.getMonth() + 1}.` : '';
+    return {
+      title: 'Training ohne Satz löschen?',
+      body: `Das Training „${t ? t.planName : ''}“${when} wurde nach 3 Stunden ohne einen Satz beendet.`,
+      safe: 'Behalten',
+      danger: 'Training löschen',
+    };
+  },
   'delete-training': (o, view) => {
     const last = view.data.settings.lastBackupAt;
     const d = typeof last === 'number' ? new Date(last) : null;

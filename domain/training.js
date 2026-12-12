@@ -111,3 +111,17 @@ export function plannedExerciseIds(training) {
   const ids = training && Array.isArray(training.exerciseIds) ? training.exerciseIds : [];
   return ids.filter((id) => !extras.includes(id) || isDone(training, id));
 }
+
+// Ein Training ohne einen einzigen Satz (leer).
+export function isEmptyTraining(training) {
+  return Boolean(training) && setList(training).length === 0;
+}
+
+// Beim Öffnen (reconcile): das laufende Training von vorher, das gerade ohne Satz automatisch beendet wurde,
+// oder null. Die App fragt dann einmal, ob es gelöscht werden soll.
+export function autoEndedEmpty(before, after) {
+  const was = runningTraining(before);
+  if (!was || !isEmptyTraining(was)) return null;
+  const now = trainingsOf(after).find((t) => t && t.id === was.id);
+  return now && now.endedAt !== null && now.autoEnded === true && isEmptyTraining(now) ? now : null;
+}

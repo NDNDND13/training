@@ -1,7 +1,8 @@
 // Trainingstag (#/tag/<id>): jede Übung mit Pfeil und allen Sätzen; ausgelassene mit „–“ (nicht antippbar).
 // Tipp auf eine Übung → Fortschritt dieser Übung, „‹ Zurück“ führt wieder hierher.
 // Bearbeiten (#/tag/<id>/bearbeiten, FR-15, FR-29): jeder Satz wird zur Kachel (grauer Rand, ✎) → Blatt
-// „Satz x ändern“; unten „Training löschen“; „Fertig“ beendet den Modus.
+// „Satz x ändern“; oben „Fertig“ (an der Stelle von „Bearbeiten“) und rechts daneben, gleich groß, „Training löschen“ –
+// nie dort, wo vorher „Bearbeiten“ stand, damit ein zweiter Tipp nichts löscht.
 
 import { trainingDay } from '../../domain/history.js';
 import { runningTraining } from '../../domain/training.js';
@@ -62,17 +63,15 @@ export function render(view, { trainingId, edit = false }) {
     ? ''
     : `<button type="button" class="button-outline title-row__btn" data-action="reopenTraining" data-training-id="${escapeHtml(trainingId)}">Weitertrainieren</button>`;
   const button = edit
-    ? `<button type="button" class="button-continue title-row__btn day-done" data-action="ui.navigate" data-route="${escapeHtml(dayRoute(trainingId))}">Fertig</button>`
+    ? `<span class="day-actions day-actions--edit"><button type="button" class="button-continue title-row__btn day-done" data-action="ui.navigate" data-route="${escapeHtml(dayRoute(trainingId))}">Fertig</button>` +
+      `<button type="button" class="button-outline title-row__btn day-delete" data-action="openDialog" data-dialog="delete-training" data-training-id="${escapeHtml(trainingId)}" aria-label="Training löschen">${iconTrash(20)}<span>Löschen</span></button></span>`
     : `<span class="day-actions"><button type="button" class="button-outline title-row__btn" data-action="ui.navigate" data-route="${escapeHtml(dayRoute(trainingId, true))}">${iconPen(20)}<span>Bearbeiten</span></button>${reopen}</span>`;
   const hint = !edit && running ? '<p class="placeholder day-hint">Erst das laufende Training beenden.</p>' : '';
   const rows = day.exercises.map((ex) => (edit ? editRow(view, trainingId, ex) : row(view, trainingId, ex))).join('');
-  const del = edit
-    ? `<button type="button" class="button-outline danger-button" data-action="openDialog" data-dialog="delete-training" data-training-id="${escapeHtml(trainingId)}">${iconTrash()}<span>Training löschen</span></button>`
-    : '';
   return (
     `<button type="button" class="back-link" data-action="ui.navigate" data-route="${HISTORY_ROUTE}">‹ Verlauf</button>` +
     `<section class="screen" aria-labelledby="screen-title"><div class="title-row"><h1 class="title" id="screen-title">${dayTitle(t.startedAt)}</h1>${button}</div>` +
     `<p class="meta">${escapeHtml(t.planName)}</p>${hint}` +
-    `<ul class="card-list">${rows}</ul>${del}</section>`
+    `<ul class="card-list">${rows}</ul></section>`
   );
 }
