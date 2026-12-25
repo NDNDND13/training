@@ -212,12 +212,9 @@ async function reconcileAndCheckRoute(preferredRoute) {
 function onVisibilityChange() {
   if (document.visibilityState !== 'visible') {
     stopStage();
-    // Coach: beim Sperren oder App-Wechsel anhalten, Ansagen stoppen (JavaScript ruht dann ohnehin).
-    const c = store.getState().ui.coach;
-    if (c && c.pausedAt === null) {
-      speech.stop();
-      store.dispatch('ui.coachPause').catch(console.error);
-    }
+    // Coach: läuft weiter wie mit einem echten Trainer (der Zeitplan hängt an der Uhr). Nur die laufende
+    // Ansage endet; verpasste Ansagen werden beim Zurückkommen nicht nachgeholt. Anhalten nur mit „Pause“.
+    if (store.getState().ui.coach) speech.stop();
     return;
   }
   reconcileAndCheckRoute().catch(console.error);

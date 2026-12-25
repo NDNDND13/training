@@ -36,9 +36,12 @@ export function loopT(ms) {
 }
 
 // Großes Piktogramm der Bühne: Startbild als Ausgangszustand, die Schale animiert danach.
-export function stagePictogram(entry) {
+// `fit`: Coach – Ausschnitt auf die Figur zugeschnitten (siehe fittedViewBox; ohne Browser unverändert).
+export function stagePictogram(entry, { fit = false } = {}) {
   const id = entry ? entry.id : '';
-  return `<div class="stage__pik" data-stage-pik="${String(id).replace(/[^\w-]/g, '')}" aria-hidden="true">${startImage(entry)}</div>`;
+  const box = fit ? fittedViewBox(entry) : null;
+  const svg = box ? startImage(entry).replace(VIEW, box) : startImage(entry);
+  return `<div class="stage__pik" data-stage-pik="${String(id).replace(/[^\w-]/g, '')}" aria-hidden="true">${svg}</div>`;
 }
 
 const anim = { el: null, entry: null, timer: null, startedAt: 0, frame: 0, lastT: -1, done: false, endless: false };
@@ -51,9 +54,50 @@ function reducedMotion() {
   }
 }
 
+// Coach: Bildausschnitt auf die Figur zuschneiden, damit sie das Feld füllt (Liegeübungen nutzen sonst nur
+// das untere Drittel). Einmal je Übung aus fünf Bildern der Bewegung gemessen (getBBox), mit etwas Rand.
+const VIEW = 'viewBox="0 0 200 190"';
+const fitCache = new Map();
+export function fittedViewBox(entry) {
+  if (!entry || !globalThis.document || !globalThis.document.body) return null;
+  if (fitCache.has(entry.id)) return fitCache.get(entry.id);
+  let box = null;
+  const probe = document.createElement('div');
+  probe.className = 'pik-probe';
+  try {
+    document.body.appendChild(probe);
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      probe.innerHTML = draw(entry, t);
+      const svg = probe.querySelector('svg');
+      const b = svg && typeof svg.getBBox === 'function' ? svg.getBBox() : null;
+      if (!b || !(b.width > 0 && b.height > 0)) continue;
+      [x0, y0, x1, y1] = [Math.min(x0, b.x), Math.min(y0, b.y), Math.max(x1, b.x + b.width), Math.max(y1, b.y + b.height)];
+    }
+    if (Number.isFinite(x0)) {
+      const pad = 6;
+      const [x, y] = [Math.max(0, x0 - pad), Math.max(0, y0 - pad)];
+      const [w, h] = [Math.min(200, x1 + pad) - x, Math.min(190, y1 + pad) - y];
+      if (w > 20 && h > 20) box = `viewBox="${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}"`;
+    }
+  } catch {
+    box = null;
+  } finally {
+    probe.remove();
+  }
+  fitCache.set(entry.id, box);
+  return box;
+}
+
+function frame(entry, t) {
+  const svg = draw(entry, t);
+  const box = anim.endless ? fittedViewBox(entry) : null;
+  return box ? svg.replace(VIEW, box) : svg;
+}
+
 function paint(t) {
   if (!anim.el || !anim.entry || t === anim.lastT) return;
-  anim.el.innerHTML = draw(anim.entry, t);
+  anim.el.innerHTML = frame(anim.entry, t);
   anim.lastT = t;
 }
 

@@ -118,12 +118,12 @@ export const COACH_PROGRAMS = Object.freeze([
 export const PREP_SECS = 15; // Zeit für die erste Ansage (ca. 7 s) vor „Drei, zwei, eins“
 
 // Aufwärmen und Dehnen (wahlweise, Schalter „Mit | Ohne“, ui.coachExtras): je 5 Übungen à 30 s, dazwischen
-// 5 s Wechsel mit Ansage der nächsten Übung. Sanft und gelenkschonend (Nik, 54). Piktogramme aus catalog.json;
+// 15 s Pause mit Ansage der nächsten Übung. Sanft und gelenkschonend (Nik, 54). Piktogramme aus catalog.json;
 // die Dehn-Piktogramme tragen `nurCoach` und erscheinen nicht in den Übungslisten.
 export const EXTRA_SECS = 30;
 export const TRANSITION_SECS = 20; // Übergang vom Aufwärmen in den Zirkel
-export const CHANGE_SECS = 12; // Ansage der nächsten Übung (ca. 7 s) und Startsignal
-export const STRETCH_LEAD_SECS = 18; // nach dem Zirkel: „Zirkel geschafft“ und erste Dehnübung ansagen
+export const CHANGE_SECS = 15; // kurze Pause: Ansage der nächsten Übung (ca. 7 s), Position einnehmen, Startsignal
+export const STRETCH_LEAD_SECS = 20; // nach dem Zirkel: „Zirkel geschafft“ und erste Dehnübung ansagen
 
 export const COACH_WARMUP = Object.freeze([
   {
@@ -327,7 +327,7 @@ function buildCuesRaw(program, extras) {
       say(s.start + len / 2, segmentExercise(program, s).mid);
     } else if (s.kind === 'warmupNext') {
       const next = segmentExercise(program, s);
-      say(s.start, `Als Nächstes: ${next.name}. ${next.start}`);
+      say(s.start, `Kurze Pause. Als Nächstes: ${next.name}. ${next.start}`);
       say(s.end - 3 * S, 'Drei, zwei, eins, los!');
     } else if (s.kind === 'work') {
       const e = ex(program, s.index);
@@ -360,7 +360,7 @@ function buildCuesRaw(program, extras) {
         say(s.start, 'Zirkel geschafft! Stark gemacht. Jetzt dehnen wir in Ruhe.');
         say(s.start + 5 * S, `Als Nächstes: ${next.name}. ${next.start}`);
       } else {
-        say(s.start, `Als Nächstes: ${next.name}. ${next.start}`);
+        say(s.start, `Kurze Pause. Als Nächstes: ${next.name}. ${next.start}`);
       }
       say(s.end - 2 * S, 'Und jetzt halten.');
     } else if (s.kind === 'stretch') {

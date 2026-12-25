@@ -60,9 +60,9 @@ const PHASE = {
   rest: 'Pause',
   roundRest: 'Pause zwischen den Durchgängen',
   warmup: 'Aufwärmen',
-  warmupNext: 'Aufwärmen',
+  warmupNext: 'Pause',
   stretch: 'Dehnen',
-  stretchNext: 'Dehnen',
+  stretchNext: 'Pause',
 };
 const ACTIVE = new Set(['work', 'warmup', 'stretch']); // Übung läuft (sonst: Ansage der nächsten)
 const BLOCK = { warmup: 'Aufwärmen', stretch: 'Dehnen' };
@@ -113,7 +113,7 @@ export function renderRun(view) {
     );
   }
   const entry = findExercise(view.catalog, v.exId);
-  const stage = stagePictogram(entry).replace('class="stage__pik"', 'class="stage__pik" data-stage-endless="1"');
+  const stage = stagePictogram(entry, { fit: true }).replace('class="stage__pik"', 'class="stage__pik" data-stage-endless="1"');
   const info = v.block
     ? `${v.block} · Übung <b>${v.index + 1} von ${v.count}</b>`
     : `Durchgang <b>${v.round} von ${v.program.rounds}</b> · Übung <b>${v.index + 1} von ${v.count}</b>`;
