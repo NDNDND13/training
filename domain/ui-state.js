@@ -3,10 +3,13 @@
 import { runningTraining } from './training.js';
 import { stepWeight, projectedSets, MAX_TILES } from './entry.js';
 import { timerState } from './timer.js';
+import { findProgram, buildTimeline, stateAt, sessionElapsed } from './coach.js';
 
 export const DEFAULT_ROUTE = '#/start';
 export const PLANS_ROUTE = '#/plaene';
-export const MAIN_ROUTES = Object.freeze(['#/start', '#/verlauf', '#/plaene']);
+export const MAIN_ROUTES = Object.freeze(['#/start', '#/verlauf', '#/plaene', '#/coach']);
+export const COACH_ROUTE = '#/coach';
+export const COACH_RUN_ROUTE = '#/coach/lauf';
 export const TRAINING_ROUTE = '#/training';
 // Auswahl „+ Übung für heute“ (FR-6a), nur während eines Trainings.
 export const TODAY_PICKER_ROUTE = '#/training/heute';
@@ -20,6 +23,8 @@ export const HISTORY_ROUTE = '#/verlauf';
 export const STRENGTH_ROUTE = '#/kraft';
 export const EXERCISES_ROUTE = '#/uebungen';
 export const BACKUP_ROUTE = '#/sicherung';
+export const WIZARD_ROUTE = '#/assistent';
+export const PROPOSAL_ROUTE = '#/assistent/vorschlag';
 
 export const planRoute = (planId) => `#/plan/${encodeURIComponent(planId)}`;
 export const pickerRoute = (planId) => `${planRoute(planId)}/hinzufuegen`;
@@ -52,6 +57,10 @@ export function parseRoute(route) {
   if (route === STRENGTH_ROUTE) return { screen: 'kraft' };
   if (route === EXERCISES_ROUTE) return { screen: 'uebungen' };
   if (route === BACKUP_ROUTE) return { screen: 'sicherung' };
+  if (route === WIZARD_ROUTE) return { screen: 'assistent' };
+  if (route === COACH_ROUTE) return { screen: 'coach' };
+  if (route === COACH_RUN_ROUTE) return { screen: 'coach-lauf' };
+  if (route === PROPOSAL_ROUTE) return { screen: 'vorschlag' };
   if (typeof route === 'string') {
     const d = route.match(DAY_ROUTE_RE);
     if (d && decode(d[1])) return { screen: 'tag', trainingId: decode(d[1]), edit: Boolean(d[2]) };
@@ -90,7 +99,8 @@ export function normalizeRoute(hash, data) {
     if (parsed.screen === 'today-picker') return TODAY_PICKER_ROUTE;
     return parsed.screen === 'training' ? TRAINING_ROUTE : entryRoute(parsed.exerciseId);
   }
-  if (parsed.screen === 'kraft' || parsed.screen === 'uebungen' || parsed.screen === 'sicherung') return route;
+  if (['kraft', 'uebungen', 'sicherung', 'assistent', 'vorschlag'].includes(parsed.screen)) return route;
+  if (parsed.screen === 'coach-lauf') return COACH_RUN_ROUTE;
   if (parsed.screen === 'tag') {
     if (data && Array.isArray(data.trainings)) {
       const t = data.trainings.find((x) => x.id === parsed.trainingId);
@@ -267,7 +277,31 @@ export function restoreUi(raw) {
   let overlay = sanitizeOverlay(raw.overlay);
   // Ein Bestätigungsdialog überlebt kein Neuladen (Tipp-Position und gewählte Datei sind dann weg).
   if (overlay && overlay.kind === 'dialog') overlay = overlay.under ?? null;
-  return { ...empty, ...raw, route: normalizeRoute(raw.route), entry: sanitizeEntry(raw.entry), overlay, timer: sanitizeTimer(raw.timer) };
+  const restored = { ...empty, ...raw, route: normalizeRoute(raw.route), entry: sanitizeEntry(raw.entry), overlay, timer: sanitizeTimer(raw.timer) };
+  if (raw.wizard !== undefined) restored.wizard = sanitizeWizard(raw.wizard);
+  if (raw.coach !== undefined) restored.coach = sanitizeCoach(raw.coach);
+  if (raw.coachVoice !== undefined) restored.coachVoice = raw.coachVoice !== false;
+  return restored;
+}
+
+// Coach-Sitzung (AD-5): gemerkt werden nur Programm, Startzeit und Pausen – die Uhr rechnet daraus.
+export function sanitizeCoach(raw) {
+  if (!raw || typeof raw !== 'object' || !findProgram(raw.programKey)) return null;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  if (num(raw.startedAt) === null) return null;
+  return { programKey: raw.programKey, startedAt: raw.startedAt, pausedAt: num(raw.pausedAt), pausedTotal: num(raw.pausedTotal) ?? 0 };
+}
+
+// Eingaben des Plan-Assistenten (AD-5, nur Bildschirm): Ziele (höchstens 2), Tage, Minuten, Ort.
+export const WIZARD_GOALS = Object.freeze(['breiter', 'arme', 'brust', 'schultern', 'beine', 'ruecken', 'core', 'fit']);
+export const WIZARD_DEFAULT = Object.freeze({ goals: [], days: 3, minutes: 60, location: 'studio' });
+export function sanitizeWizard(raw) {
+  const w = raw && typeof raw === 'object' ? raw : {};
+  const goals = Array.isArray(w.goals) ? [...new Set(w.goals.filter((g) => WIZARD_GOALS.includes(g)))].slice(0, 2) : [];
+  const days = [2, 3, 4, 5].includes(w.days) ? w.days : WIZARD_DEFAULT.days;
+  const minutes = [45, 60, 75].includes(w.minutes) ? w.minutes : WIZARD_DEFAULT.minutes;
+  const location = ['studio', 'home-db', 'home-bw'].includes(w.location) ? w.location : WIZARD_DEFAULT.location;
+  return { goals, days, minutes, location };
 }
 
 // Schrittweite der Sekunden; das Gewicht folgt stepWeight mit der Leiter (AD-13).
@@ -340,6 +374,56 @@ function withEditorValues(ui, patch) {
 }
 
 export const uiActions = Object.freeze({
+  // Coach: Einheit starten (Route wechselt in die Einheit, ohne Tab-Leiste).
+  'ui.coachStart'(ui, args = {}, ctx = {}) {
+    if (typeof ctx.now !== 'number') throw new TypeError('ui.coachStart: now fehlt');
+    if (!findProgram(args.programKey)) throw new TypeError('ui.coachStart: unbekanntes Programm');
+    return { ...ui, route: COACH_RUN_ROUTE, overlay: null, coach: { programKey: args.programKey, startedAt: ctx.now, pausedAt: null, pausedTotal: 0 } };
+  },
+  'ui.coachPause'(ui, args = {}, ctx = {}) {
+    const c = ui.coach;
+    if (!c || c.pausedAt !== null || typeof ctx.now !== 'number') return ui;
+    return { ...ui, coach: { ...c, pausedAt: ctx.now } };
+  },
+  'ui.coachResume'(ui, args = {}, ctx = {}) {
+    const c = ui.coach;
+    if (!c || c.pausedAt === null || typeof ctx.now !== 'number') return ui;
+    return { ...ui, coach: { ...c, pausedAt: null, pausedTotal: c.pausedTotal + (ctx.now - c.pausedAt) } };
+  },
+  // Weiter zum nächsten Abschnitt (Pause bzw. nächste Übung): die Startzeit rückt vor.
+  'ui.coachSkip'(ui, args = {}, ctx = {}) {
+    const c = ui.coach;
+    if (!c || typeof ctx.now !== 'number') return ui;
+    const tl = buildTimeline(findProgram(c.programKey));
+    const st = stateAt(tl, sessionElapsed(c, ctx.now));
+    if (st.done) return ui;
+    const jump = st.segment.end - sessionElapsed(c, ctx.now);
+    return { ...ui, coach: { ...c, startedAt: c.startedAt - jump } };
+  },
+  'ui.coachStop'(ui) {
+    return { ...ui, coach: null, route: COACH_ROUTE, overlay: null };
+  },
+  'ui.coachVoice'(ui, args = {}) {
+    return { ...ui, coachVoice: args.on === true || args.on === 'true' };
+  },
+  // Plan-Assistent: Ziel an/aus (höchstens 2; ein drittes ersetzt das zuerst gewählte).
+  'ui.wizardToggleGoal'(ui, args = {}) {
+    const w = sanitizeWizard(ui.wizard);
+    const g = String(args.goal ?? '');
+    if (!WIZARD_GOALS.includes(g)) throw new TypeError('ui.wizardToggleGoal: unbekanntes Ziel');
+    const goals = w.goals.includes(g) ? w.goals.filter((x) => x !== g) : [...w.goals, g].slice(-2);
+    return { ...ui, wizard: { ...w, goals } };
+  },
+  // Plan-Assistent: Tage, Minuten oder Ort setzen.
+  'ui.wizardSet'(ui, args = {}) {
+    const w = sanitizeWizard(ui.wizard);
+    const field = args.field;
+    const value = field === 'location' ? String(args.value) : Number(args.value);
+    if (!['days', 'minutes', 'location'].includes(field)) throw new TypeError('ui.wizardSet: unbekanntes Feld');
+    const next = sanitizeWizard({ ...w, [field]: value });
+    if (next[field] !== value) throw new TypeError('ui.wizardSet: ungültiger Wert');
+    return { ...ui, wizard: next };
+  },
   // Seitenwechsel schließt ein offenes Blatt (nur eine Überlagerung, nie über fremden Seiten).
   'ui.navigate'(ui, args) {
     if (!args || typeof args.route !== 'string') throw new TypeError('ui.navigate braucht args.route');
@@ -387,24 +471,25 @@ export const uiActions = Object.freeze({
     if (!timer) throw new TypeError('ui.startTimer: Dauer fehlt');
     return { ...ui, timer };
   },
-  // Antippen: Pause endet (verschwindet); Halten bleibt mit gestoppter Zeit stehen („Zeit übernehmen“).
-  // Ein gestoppter oder abgelaufener Halte-Timer verschwindet beim nächsten Antippen.
+  // Antippen: Pause endet (verschwindet); Halten bleibt mit gestoppter Zeit stehen („Zeit übernehmen“) –
+  // auch nach „Zeit um“, denn die Zeit zählt weiter. Ein gestoppter Halte-Timer verschwindet beim nächsten Antippen.
   'ui.tapTimer'(ui, args = {}, ctx = {}) {
     const t = ui.timer;
     if (!t) return ui;
-    const state = timerState(t, ctx.now);
-    if (t.kind === 'pause' || t.stoppedAt !== null || state.done) return { ...ui, timer: null };
+    if (t.kind === 'pause' || t.stoppedAt !== null) return { ...ui, timer: null };
+    // Doppeltipp auf „Halten starten“ darf den Halte-Timer nicht gleich wieder stoppen (AD-15)
+    if (typeof ctx.now === 'number' && ctx.now - t.startedAt < 800) return ui;
     return { ...ui, timer: { ...t, stoppedAt: ctx.now } };
   },
   'ui.stopTimer'(ui) {
     return ui.timer ? { ...ui, timer: null } : ui;
   },
-  // „Zeit übernehmen“: gestoppte bzw. volle Zeit als Sekunden des Satzes, Timer schließen.
+  // „Zeit übernehmen“: die gehaltene Zeit (Dauer plus Überzeit) als Sekunden des Satzes, Timer schließen.
   'ui.takeTime'(ui, args = {}, ctx = {}) {
     const entry = requireEntry(ui, 'ui.takeTime');
     const state = timerState(ui.timer, ctx.now);
     if (!state || state.kind !== 'hold') throw new Error('ui.takeTime: kein Halte-Timer');
-    return { ...ui, timer: null, entry: { ...entry, secs: state.elapsed } };
+    return { ...ui, timer: null, entry: { ...entry, secs: Math.min(state.elapsed, 600) } }; // höchstens GOAL_LIMITS.secs
   },
   // Gewicht +/− nach Gewichtsleiter (AD-13): args { dir: ±1, ladder } – die Leiter reicht die Schale herein.
   // Wirkt auf das aktive Wertepaar (Blatt „Satz ändern“, vorgeplanter Satz oder aktueller Entwurf).
@@ -412,7 +497,20 @@ export const uiActions = Object.freeze({
     const dir = Number(args.dir);
     if (dir !== 1 && dir !== -1) throw new TypeError('ui.adjustWeight braucht dir ±1');
     const cur = editorValues(ui, 'ui.adjustWeight');
-    return withEditorValues(ui, { weight: stepWeight(args.ladder, cur.weight, dir, args.step === 'kg1' ? 'kg1' : 'ladder') });
+    const optional = args.optional === true;
+    if (optional && dir < 0) {
+      // Wahlweises Zusatzgewicht: unter der kleinsten Stufe kommt direkt „ohne Gewicht“, nie 0 kg.
+      const steps = (Array.isArray(args.ladder) ? args.ladder : []).filter((w) => numOrNull(w) !== null && w > 0);
+      if (cur.weight === null || cur.weight === 0 || (steps.length && cur.weight <= Math.min(...steps))) return withEditorValues(ui, { weight: null });
+    }
+    const next = stepWeight(args.ladder, cur.weight, dir, args.step === 'kg1' ? 'kg1' : 'ladder');
+    return withEditorValues(ui, { weight: optional && next === 0 ? null : next });
+  },
+  // „Ohne Gewicht“ in der Zifferntastatur (nur bei wahlweisem Zusatzgewicht): Feld leeren, Tastatur schließen.
+  'ui.noWeight'(ui) {
+    requireKeypad(ui, 'ui.noWeight');
+    const next = withEditorValues(ui, { weight: null });
+    return { ...next, overlay: next.overlay.under ?? null };
   },
   // Gewicht direkt setzen (Zifferntastatur „OK“).
   'ui.setWeight'(ui, args = {}) {
@@ -451,7 +549,10 @@ export const uiActions = Object.freeze({
   // Sekunden ±delta (5er-Schritte), nie unter 0.
   'ui.adjustSecs'(ui, args) {
     const cur = editorValues(ui, 'ui.adjustSecs');
-    return withEditorValues(ui, { secs: Math.max(0, Math.round((cur.secs ?? 0) + deltaOf(args, 'ui.adjustSecs'))) });
+    const next = withEditorValues(ui, { secs: Math.max(0, Math.round((cur.secs ?? 0) + deltaOf(args, 'ui.adjustSecs'))) });
+    // Eigene Korrektur nach dem Stoppen hat Vorrang vor der gemessenen Zeit
+    const t = next.timer;
+    return t && t.kind === 'hold' && typeof t.stoppedAt === 'number' ? { ...next, timer: null } : next;
   },
   // Offene Kachel antippen: diesen Satz vorab planen (Story 2.5). Tipp auf „jetzt“ beendet das Planen.
   'ui.planSet'(ui, args = {}) {

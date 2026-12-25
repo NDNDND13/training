@@ -20,3 +20,5 @@ export const iconSun = (size = 22) =>
 export const iconCross = (size = 24) => line('<path d="M6 6l12 12M18 6L6 18"/>', size);
 export const iconTrash = (size = 22) => line('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', size);
 export const iconArchive = (size = 24) => line('<path d="M4 14v6h16v-6"/><path d="M12 4v10M8 10l4 4 4-4"/>', size);
+export const iconSpark = (size = 24) => line('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>', size);
+export const iconCoach = (size = 26) => line('<circle cx="12" cy="5" r="2"/><path d="M5 10l7-2 7 2M12 8v6l-3 7M12 14l3 7"/>', size);

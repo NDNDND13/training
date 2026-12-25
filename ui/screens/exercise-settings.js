@@ -2,7 +2,7 @@
 // „Gemessen in“, „Schritte bei + und −“, Gewichtsleiter (Stufen mit Dialog zum Entfernen, „+ Stufe“ über die Zifferntastatur),
 // Geräte-Notiz, „Fortschritt ansehen ›“. Änderungen gelten sofort.
 
-import { findExercise, hasWeight, displayChip, exerciseSettings } from '../../domain/exercises.js';
+import { findExercise, hasWeight, displayChip, exerciseSettings, weightMode } from '../../domain/exercises.js';
 import { EXERCISES_ROUTE, exerciseSettingsRoute, progressRoute } from '../../domain/ui-state.js';
 import { escapeHtml, formatKg } from '../format.js';
 import { startImage } from '../pictogram.js';
@@ -28,6 +28,12 @@ function stepButton(id, step, current, label) {
   return `<button type="button" class="mode-button${on ? ' mode-button--on' : ''}" data-action="setStepMode" data-exercise-id="${id}" data-step="${step}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
 }
 
+// Zusatzgewicht bei Körpergewicht-Übungen: „Ohne“ | „Wahlweise“.
+function extraButton(id, value, current, label) {
+  const on = value === current;
+  return `<button type="button" class="mode-button${on ? ' mode-button--on' : ''}" data-action="setExtraWeight" data-exercise-id="${id}" data-on="${value}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
+}
+
 export function render(view, { exerciseId }) {
   const entry = findExercise(view.catalog, exerciseId);
   const back = `<button type="button" class="back-link" data-action="ui.navigate" data-route="${EXERCISES_ROUTE}">‹ Übungen</button>`;
@@ -35,7 +41,9 @@ export function render(view, { exerciseId }) {
   const id = escapeHtml(entry.id);
   const s = exerciseSettings(view.data, view.catalog, entry.id);
   const chip = displayChip(entry.chip);
-  const ladder = hasWeight(entry)
+  const wmode = weightMode(view.data, view.catalog, entry.id);
+  const bodyweight = !hasWeight(entry);
+  const ladder = wmode !== 'none'
     ? `<div class="ladder">${s.ladder
         .map(
           (w) =>
@@ -54,7 +62,11 @@ export function render(view, { exerciseId }) {
     `<h2 class="section-title">Ziel</h2><div class="settings-card">${goalLine('Sätze', s.sets, 'sets', id)}${goalLine(s.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', s.target, 'target', id)}` +
     `<p class="sheet__hint">Gilt in allen Plänen.</p></div>` +
     `<h2 class="section-title">Gemessen in</h2><div class="mode-row">${modeButton(id, 'reps', s.mode, 'Wiederholungen')}${modeButton(id, 'secs', s.mode, 'Sekunden')}</div>` +
-    (hasWeight(entry)
+    (bodyweight
+      ? `<h2 class="section-title">Zusatzgewicht</h2><div class="mode-row">${extraButton(id, false, s.extraWeight, 'Ohne')}${extraButton(id, true, s.extraWeight, 'Wahlweise')}</div>` +
+        `<p class="sheet__hint">„Wahlweise“: In der Erfassung gibt es ein Gewichtsfeld; leer heißt ohne Gewicht.</p>`
+      : '') +
+    (wmode !== 'none'
       ? `<h2 class="section-title">Schritte bei + und −</h2><div class="mode-row">${stepButton(id, 'ladder', s.step, 'Gelernte Stufen')}${stepButton(id, 'kg1', s.step, '1 kg')}</div>`
       : '') +
     `<h2 class="section-title">Gewichtsleiter</h2>${ladder}` +

@@ -1,7 +1,7 @@
 // Fortschritt pro Übung (#/fortschritt/<id>, FR-22): vier Kennzahlen mit Pfeil und „vorher …“,
 // Verlaufskurve des Durchschnittsgewichts (ab 2 Trainings), letzte Trainings mit allen Sätzen.
 
-import { findExercise, hasWeight, displayChip } from '../../domain/exercises.js';
+import { findExercise, displayChip, weightMode } from '../../domain/exercises.js';
 import { exerciseHistory, exerciseMetrics, averageWeight, totalAmount } from '../../domain/progress.js';
 import { HISTORY_ROUTE } from '../../domain/ui-state.js';
 import { escapeHtml, formatKg, setWithFlag, shortDate } from '../format.js';
@@ -25,7 +25,7 @@ export function render(view, { exerciseId, back }) {
   const entry = findExercise(view.catalog, exerciseId);
   const name = entry ? entry.nm : exerciseId;
   const chip = entry ? displayChip(entry.chip) : '';
-  const weighted = hasWeight(entry);
+  const weighted = weightMode(view.data, view.catalog, exerciseId) !== 'none';
   const backLink = `<button type="button" class="back-link" data-action="ui.navigate" data-route="${escapeHtml(back || HISTORY_ROUTE)}">‹ Zurück</button>`;
   const head = `<h1 class="title" id="screen-title">${escapeHtml(name)}</h1>` + (chip ? `<p class="meta"><span class="chip">${escapeHtml(chip)}</span></p>` : '');
   const m = exerciseMetrics(view.data, exerciseId);

@@ -8,6 +8,12 @@ import { weekdayShort } from '../domain/dates.js';
 
 // Je Dialog: (overlay, view) → { title, body, safe, danger }.
 const DIALOGS = {
+  'coach-stop': () => ({
+    title: 'Einheit beenden?',
+    body: 'Die Einheit wird nicht gespeichert.',
+    safe: 'Weitermachen',
+    danger: 'Beenden',
+  }),
   'replace-data': (o) => {
     const d = new Date(Number(o.exportedAt));
     const date = Number.isNaN(d.getTime()) ? '' : ` vom ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
@@ -120,6 +126,6 @@ export function renderDialog(overlay, view) {
   const inner = flip ? text + danger + safe : safe + danger + text;
   return (
     `<div class="scrim scrim--dialog" data-action="ui.closeOverlay"></div>` +
-    `<div class="dialog${flip ? ' dialog--flip' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" style="top:${Math.round(top)}px">${inner}</div>`
+    `<div class="dialog${flip ? ' dialog--flip' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" data-top="${Math.round(top)}">${inner}</div>`
   );
 }

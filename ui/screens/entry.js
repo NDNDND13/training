@@ -1,7 +1,7 @@
 // Erfassung einer Übung (#/erfassung/<id>), DESIGN.md „Erfassungsbildschirm“ – ohne Scrollen,
 // feste Reihenfolge: Kopf, Piktogramm-Bühne, Satz-Kacheln, Wertfelder, großer Knopf.
 
-import { findExercise, hasWeight, displayChip, exerciseSettings } from '../../domain/exercises.js';
+import { findExercise, displayChip, exerciseSettings, weightMode } from '../../domain/exercises.js';
 import { entryState, setTiles, lastTimeSet, prefill, projectedSets, MAX_TILES } from '../../domain/entry.js';
 import { previousTrainingFor, setsOf } from '../../domain/training.js';
 import { TRAINING_ROUTE, SECS_STEP } from '../../domain/ui-state.js';
@@ -14,7 +14,7 @@ import { renderTimer } from '../timer.js';
 function draftFor(view, exerciseId, setNo) {
   const e = view.ui && view.ui.entry;
   if (e && e.exerciseId === exerciseId && e.setNo === setNo) return e;
-  return { exerciseId, setNo, planned: {}, editingSetNo: null, extraSetNo: null, ...prefill(view.data, view.ui, exerciseId, setNo) };
+  return { exerciseId, setNo, planned: {}, editingSetNo: null, extraSetNo: null, ...prefill(view.data, view.ui, exerciseId, setNo, view.catalog) };
 }
 
 function tile(t, count) {
@@ -51,32 +51,40 @@ export function stepper(action, delta, what, attr = 'delta') {
 }
 
 // Wertfeld Gewicht (auch im Blatt „Satz ändern“): Zahl gestrichelt → Zifferntastatur, +/− nach Leiter.
-export function weightField(label, weight, note) {
+// Mit `suggest` wird der Hinweis zum Knopf, der das vorgeschlagene Gewicht übernimmt.
+export function weightField(label, weight, note, suggest = null) {
   const value = weight === null || weight === undefined ? '–' : formatKg(weight);
+  // Lange Hinweise (Vorschlag, „nach Pause leichter“) dürfen zweizeilig werden.
+  const long = suggest !== null || Boolean(note && note.includes('Pause'));
+  const noteClass = `value-field__last${note && note.startsWith('↑') ? ' value-field__last--up' : ''}${long ? ' value-field__last--wrap' : ''}`;
+  const noteHtml =
+    suggest === null
+      ? `<span class="${noteClass}">${note ? escapeHtml(note) : '&nbsp;'}</span>`
+      : `<button type="button" class="${noteClass} value-field__suggest" data-action="ui.setWeight" data-weight="${suggest}">${escapeHtml(note)}</button>`;
   return (
     `<div class="value-field">` +
     `<span class="value-field__label">${escapeHtml(label)}</span>` +
     `<button type="button" class="value-field__value value-field__value--tap" data-action="ui.openKeypad" data-target="entry-weight" aria-label="Gewicht eingeben"><span class="value-field__num">${value}</span><span class="value-field__unit">kg</span></button>` +
-    `<span class="value-field__last${note && note.startsWith('↑') ? ' value-field__last--up' : ''}">${note ? escapeHtml(note) : '&nbsp;'}</span>` +
+    noteHtml +
     `${stepper('ui.adjustWeight', 1, 'Gewicht', 'dir')}</div>`
   );
 }
 
-export function amountField(values, mode, full) {
+export function amountField(values, mode, full, setNo) {
   const secs = mode === 'secs';
   const value = secs ? values.secs : values.reps;
   return (
     `<div class="value-field${full ? ' value-field--full' : ''}">` +
-    `<span class="value-field__label">${secs ? 'Sekunden' : 'Wdh.'}</span>` +
+    `<span class="value-field__label">Satz ${setNo} · ${secs ? (full ? 'Sekunden' : 'Sek.') : 'Wdh.'}</span>` +
     `<span class="value-field__value"><span class="value-field__num">${value ?? '–'}</span><span class="value-field__unit">${secs ? 'Sek.' : 'Wdh.'}</span></span>` +
     `${secs ? stepper('ui.adjustSecs', SECS_STEP, 'Sekunden') : stepper('ui.adjustReps', 1, 'Wiederholungen')}</div>`
   );
 }
 
 // Timer-Knopf oben rechts und Geräte-Notiz unten links – beide verschwinden, solange der Timer läuft.
-function stageExtras(view, exerciseId) {
+function stageExtras(view, exerciseId, holdStart) {
   const timer = view.ui && view.ui.timer;
-  if (timer) return renderTimer(timer, view.now ?? timer.startedAt);
+  if (timer) return renderTimer(timer, view.now ?? timer.startedAt, { holdStart });
   const note = exerciseSettings(view.data, view.catalog, exerciseId).note;
   const noteTag = note
     ? `<button type="button" class="stage-note" data-action="ui.openSheet" data-sheet="note" data-exercise-id="${escapeHtml(exerciseId)}" aria-label="Geräte-Notiz: ${escapeHtml(note)}, ändern">${escapeHtml(note)}</button>`
@@ -109,7 +117,8 @@ export function render(view, { exerciseId }) {
   const entry = findExercise(view.catalog, exerciseId);
   const name = entry ? entry.nm : exerciseId;
   const chip = entry ? displayChip(entry.chip) : '';
-  const weighted = hasWeight(entry);
+  const wmode = weightMode(view.data, view.catalog, exerciseId);
+  const weighted = wmode !== 'none';
   const uiEntry = view.ui && view.ui.entry;
   const { training, goal, setNo, allDone, extra } = entryState(view.data, exerciseId, view.catalog, uiEntry);
   const draft = draftFor(view, exerciseId, setNo);
@@ -119,7 +128,7 @@ export function render(view, { exerciseId }) {
   const fieldNo = planningNo ?? setNo;
 
   const progress = allDone ? '<b>Alle Sätze ✓</b>' : extra ? `Satz <b>${setNo}</b> · extra` : `Satz <b>${setNo} von ${goal.sets}</b>`;
-  const canSave = !weighted || draft.weight !== null;
+  const canSave = wmode !== 'required' || draft.weight !== null;
   let button;
   if (allDone) button = `<button type="button" class="button-primary entry__save" data-action="ui.navigate" data-route="${TRAINING_ROUTE}">Übung fertig</button>`;
   else if (planningNo) button = `<button type="button" class="button-primary entry__save" data-action="ui.endPlanning">Übernehmen ✓</button>`;
@@ -130,9 +139,19 @@ export function render(view, { exerciseId }) {
   const count = tiles.length + (showAdd ? 1 : 0);
   // Unter Satz 1 ein Pfeil, wenn das letzte Training eine Erhöhung bzw. Rückstufung nahelegt.
   // Das Gewicht bleibt wie beim letzten Mal; ändert Nik es, entfällt der Hinweis.
-  const fresh = setNo === 1 && !allDone && !planningNo ? prefill(view.data, view.ui, exerciseId, 1) : null;
+  const fresh = setNo === 1 && !allDone && !planningNo ? prefill(view.data, view.ui, exerciseId, 1, view.catalog) : null;
   const hint = fresh && fresh.hint && fresh.weight === draft.weight ? fresh.hint : null;
-  const note = allDone || planningNo ? '' : hint === 'up' ? '↑ Gewicht erhöhen' : hint === 'down' ? '↓ Gewicht senken' : lastWeightNote(view, training, exerciseId, setNo);
+  const suggest = (hint === 'up' || hint === 'down' || hint === 'pause') && typeof fresh.hintWeight === 'number' ? fresh.hintWeight : null;
+  const suggestText = hint === 'pause' ? `↓\u00a0${formatKg(suggest)}\u00a0kg nach Pause` : `${hint === 'up' ? '↑' : '↓'}\u00a0${formatKg(suggest)}\u00a0kg probieren`;
+  let note = allDone || planningNo ? '' : suggest !== null ? suggestText : hint === 'pause' ? '↓ nach Pause leichter' : lastWeightNote(view, training, exerciseId, setNo);
+  // Wahlweises Zusatzgewicht: leeres Feld heißt „ohne Gewicht“ (+ wählt die erste Stufe).
+  if (wmode === 'optional' && values.weight === null && !note) note = 'ohne Gewicht';
+
+  const fields = `<div class="value-fields">${weighted ? weightField(`Satz ${fieldNo} · Gewicht`, values.weight, note, suggest) : ''}${amountField(values, goal.mode, !weighted, fieldNo)}</div>`;
+  // Alle Sätze fertig: Wertfelder unsichtbar (Platz bleibt, nichts springt), stattdessen ein Hinweis.
+  const valueArea = allDone
+    ? `<div class="value-done"><div class="value-done__space" aria-hidden="true">${fields}</div><p class="value-done__text">Zum Ändern einen Satz antippen</p></div>`
+    : fields;
 
   return (
     `<div class="entry__top"><button type="button" class="back-link" data-action="ui.navigate" data-route="${TRAINING_ROUTE}">‹ Zurück</button>` +
@@ -141,9 +160,9 @@ export function render(view, { exerciseId }) {
     `<div class="entry__head"><h1 class="title entry__name" id="screen-title">${escapeHtml(name)}</h1>` +
     (chip ? `<span class="chip chip--machine">${escapeHtml(chip)}</span>` : '') +
     `</div><p class="entry__progress">${progress}</p>` +
-    `<div class="stage" data-action="toggleStageFrame">${stagePictogram(entry)}${stageExtras(view, exerciseId)}</div>` +
+    `<div class="stage" data-action="toggleStageFrame">${stagePictogram(entry)}${stageExtras(view, exerciseId, goal.mode === 'secs' && !allDone)}</div>` +
     `<ol class="set-tiles set-tiles--${Math.min(count, 5)}">${tiles.map((t) => tile(t, count)).join('')}${showAdd ? addTile(tiles.length + 1) : ''}</ol>` +
-    `<div class="value-fields">${weighted ? weightField(`Satz ${fieldNo} · Gewicht`, values.weight, note) : ''}${amountField(values, goal.mode, !weighted)}</div>` +
+    valueArea +
     `${button}</section>`
   );
 }

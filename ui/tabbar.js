@@ -1,11 +1,12 @@
 // Tab-Leiste (DESIGN.md tab-bar): Linien-Symbol über Wort, aktiv gelb und unterstrichen.
 
-import { iconHome, iconCurve, iconList } from './icons.js';
+import { iconHome, iconCurve, iconList, iconCoach } from './icons.js';
 
 const TABS = [
   { route: '#/start', label: 'Start', icon: iconHome },
   { route: '#/verlauf', label: 'Verlauf', icon: iconCurve },
   { route: '#/plaene', label: 'Pläne', icon: iconList },
+  { route: '#/coach', label: 'Coach', icon: iconCoach },
 ];
 
 export function renderTabBar(activeRoute) {

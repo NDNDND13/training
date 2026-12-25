@@ -1,7 +1,7 @@
 // Checkliste des laufenden Trainings (#/training), ohne Tab-Leiste: Übungen in freier Reihenfolge.
 // Erledigt wird nur berechnet (AD-4); erledigte Zeilen bleiben an ihrem Platz und gleich hoch.
 
-import { findExercise, hasWeight, displayChip } from '../../domain/exercises.js';
+import { findExercise, displayChip } from '../../domain/exercises.js';
 import { setsOf, isDone, doneCount, previousTrainingFor, skippedStreak, plannedExerciseIds } from '../../domain/training.js';
 import { entryRoute, DEFAULT_ROUTE, TODAY_PICKER_ROUTE } from '../../domain/ui-state.js';
 import { escapeHtml, formatKg, doneText, setCount } from '../format.js';
@@ -15,7 +15,7 @@ export function lastText(data, entry, exerciseId, beforeStartedAt) {
   if (!prev) return '';
   const sets = setsOf(prev, exerciseId);
   const weights = sets.map((s) => s.weight).filter((w) => typeof w === 'number' && Number.isFinite(w));
-  if (hasWeight(entry) && weights.length) return `zuletzt ${formatKg(Math.max(...weights))} kg`;
+  if (weights.length) return `zuletzt ${formatKg(Math.max(...weights))} kg`;
   const first = sets[0];
   if (first && typeof first.secs === 'number') return `zuletzt ${first.secs} Sek.`;
   if (first && typeof first.reps === 'number') return `zuletzt ${first.reps} Wdh.`;

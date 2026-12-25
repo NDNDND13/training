@@ -1,5 +1,5 @@
 // Bilanz nach „Training beenden“ (#/bilanz/<id>), ohne Tab-Leiste: ↑ besser, → gleich, ↓ weniger,
-// – ausgelassen je mit Anzahl, Dauer; „Fertig“ führt zur Startseite. Gelb nur für ↑.
+// + neu (zum ersten Mal), – ausgelassen je mit Anzahl, Dauer; „Fertig“ führt zur Startseite. Gelb nur für ↑.
 
 import { balance } from '../../domain/progress.js';
 import { DEFAULT_ROUTE } from '../../domain/ui-state.js';
@@ -36,7 +36,6 @@ export function render(view, { trainingId }) {
   const b = balance(view.data, trainingId);
   if (!training || !b) return '';
   const extra = backupPrompt(view, training);
-  const fresh = b.fresh ? `<p class="meta balance__fresh">${b.fresh === 1 ? '1 Übung' : `${b.fresh} Übungen`} zum ersten Mal</p>` : '';
   return (
     `<section class="screen balance" aria-labelledby="screen-title"><h1 class="title" id="screen-title">Bilanz</h1>` +
     `<p class="meta">${escapeHtml(training.planName)}</p>` +
@@ -44,8 +43,9 @@ export function render(view, { trainingId }) {
     row('↑', 'besser', b.up, 'up') +
     row('→', 'gleich', b.same, 'same') +
     row('↓', 'weniger', b.down, 'down') +
+    (b.fresh > 0 ? row('+', 'neu', b.fresh, 'fresh') : '') +
     row('–', 'ausgelassen', b.skipped, 'skipped') +
-    `</ul>${fresh}<p class="balance__duration">Dauer <b>${durationText(b.minutes)}</b></p>${extra}` +
+    `</ul><p class="balance__duration">Dauer <b>${durationText(b.minutes)}</b></p>${extra}` +
     `<button type="button" class="button-continue balance__done" data-action="ui.navigate" data-route="${DEFAULT_ROUTE}">Fertig</button></section>`
   );
 }

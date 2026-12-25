@@ -1,5 +1,7 @@
 // Lebenszyklus eines Trainings (AD-3, AD-4, AD-11, AD-12). Reine Funktionen, Zeit kommt als `now`.
 
+import { trainingsByExercise } from './memo.js';
+
 // Nach so langer Ruhe (seit dem letzten Satz, ohne Satz seit dem Start) endet ein Training von selbst.
 export const AUTO_END_MS = 3 * 60 * 60 * 1000; // 10 800 000 ms
 
@@ -29,15 +31,18 @@ export function doneCount(training) {
 
 // AD-11: jüngstes andere Training (beliebiger Plan, laufendes ausgenommen) mit
 // startedAt < beforeStartedAt und mindestens einem Satz dieser Übung; sonst null.
+// Über einen Index je Übung und binäre Suche (statt alle Trainings je Aufruf zu durchsuchen).
 export function previousTrainingFor(data, exerciseId, beforeStartedAt) {
-  let best = null;
-  for (const t of trainingsOf(data)) {
-    if (!t || t.endedAt === null) continue;
-    if (!(t.startedAt < beforeStartedAt)) continue;
-    if (!isDone(t, exerciseId)) continue;
-    if (!best || t.startedAt > best.startedAt) best = t;
+  const list = trainingsByExercise(data).get(exerciseId);
+  if (!list || !list.length) return null;
+  let lo = 0;
+  let hi = list.length; // erstes Training mit startedAt >= beforeStartedAt
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid].startedAt < beforeStartedAt) lo = mid + 1;
+    else hi = mid;
   }
-  return best;
+  return lo > 0 ? list[lo - 1] : null;
 }
 
 // Zeitpunkt der letzten Aktivität: letzter Satz, ohne Satz der Start.

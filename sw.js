@@ -1,7 +1,7 @@
 // Service Worker (AD-9): klassisches Skript, cache-first, ein Cache je Version.
 // VERSION muss gleich APP_VERSION in version.js sein; ASSETS listet alle ausgelieferten Dateien.
 
-const VERSION = '0.29.0';
+const VERSION = '0.36.0';
 const CACHE = 'ta-' + VERSION;
 const ASSETS = [
   './',
@@ -12,12 +12,15 @@ const ASSETS = [
   'app.js',
   'domain/actions.js',
   'domain/backup.js',
+  'domain/coach.js',
   'domain/data.js',
   'domain/dates.js',
   'domain/entry.js',
   'domain/exercises.js',
   'domain/history.js',
+  'domain/memo.js',
   'domain/migrate.js',
+  'domain/plan-generator.js',
   'domain/progress.js',
   'domain/strength.js',
   'domain/timer.js',
@@ -30,12 +33,15 @@ const ASSETS = [
   'shell/backup-file.js',
   'shell/catalog.js',
   'shell/clock.js',
+  'shell/speech.js',
   'shell/store.js',
   'shell/wakelock.js',
+  'sw-register.js',
   'ui/arrows.js',
   'ui/chart.js',
   'ui/dialog.js',
   'ui/format.js',
+  'ui/groups.js',
   'ui/icons.js',
   'ui/keypad.js',
   'ui/pictogram.js',
@@ -43,6 +49,7 @@ const ASSETS = [
   'ui/screens/backup.js',
   'ui/screens/balance.js',
   'ui/screens/checklist.js',
+  'ui/screens/coach.js',
   'ui/screens/day.js',
   'ui/screens/entry.js',
   'ui/screens/exercise-settings.js',
@@ -52,6 +59,7 @@ const ASSETS = [
   'ui/screens/picker.js',
   'ui/screens/plan-card.js',
   'ui/screens/plan-edit.js',
+  'ui/screens/plan-wizard.js',
   'ui/screens/plans.js',
   'ui/screens/progress.js',
   'ui/screens/start.js',

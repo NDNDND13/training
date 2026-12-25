@@ -15,7 +15,7 @@ export function exerciseCount(n) {
 // „Ziel 3 × 10“ bzw. „Ziel 3 × 60 Sek.“
 export function goalText(settings) {
   const unit = settings.mode === 'secs' ? ' Sek.' : '';
-  return `Ziel ${settings.sets} × ${settings.target}${unit}`;
+  return `Ziel ${escapeHtml(settings.sets)} × ${escapeHtml(settings.target)}${unit}`;
 }
 
 // Gewicht mit Dezimalkomma, ohne unnötige Nullen: 42,5 · 40 · 41,25.

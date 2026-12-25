@@ -25,6 +25,7 @@
   --fs-list-title: 24px;
   --fs-value-xl: 60px;
   --fs-timer: 84px;
+  --fs-timer-compact: 68px;
   --fs-set-value: 24px;
   --fs-metric: 28px;
   --fs-button-xl: 30px;
@@ -73,7 +74,7 @@
   --button-primary-height: 96px;
   --stepper-height: 60px;
   --toast-check: 96px;
-  --wake-toggle-w: 112px;
+  --wake-toggle-w: 136px;
   --wake-toggle-h: 56px;
   --keypad-key-height: 68px;
   --fs-keypad-show: 56px;
@@ -81,6 +82,9 @@
   --fs-balance-arrow: 36px;
   --fs-balance-count: 32px;
   --fs-strength-big: 44px;
+  --fs-coach-digits: 96px;
+  --fs-coach-phase: 26px;
+  --coach-stage-height: 176px;
   --fs-explain: 21px;
 }
 
@@ -425,10 +429,50 @@ button {
   min-width: 0;
 }
 
+/* Lange Namen umbrechen (lang="de"), nie unter das Symbol rechts. */
 .exercise-row__name {
+  max-width: 100%;
   font-size: var(--fs-list-title);
   font-weight: 700;
   line-height: 1.15;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+.exercise-row__muscles {
+  font-size: var(--fs-label);
+  line-height: 1.25;
+  color: var(--ink-secondary);
+}
+
+/* Sprungmarken zu den Gruppen */
+.jump-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: var(--space-5);
+}
+
+.jump-button {
+  flex: 1 0 auto;
+  min-height: 48px;
+  padding: 0 2px;
+  border: var(--border) solid var(--outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jump-button:active {
+  background: var(--surface-control);
+}
+
+.section-title[id] {
+  scroll-margin-top: var(--space-4);
 }
 
 .exercise-row__goal {
@@ -1095,6 +1139,19 @@ button {
   color: var(--ink-secondary);
 }
 
+.keypad__hint {
+  margin: var(--space-1) 0 0;
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+.keypad__none {
+  width: 100%;
+  height: 56px;
+  margin-top: var(--space-3);
+}
+
 .keypad__keys {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1193,6 +1250,28 @@ button {
 
 .timer [hidden] {
   display: none;
+}
+
+/* Pause einer Halteübung: kleinere Ziffern, darunter „Halten starten“. */
+.timer--hold-start {
+  gap: 0;
+}
+
+.timer--hold-start .timer__digits {
+  font-size: var(--fs-timer-compact);
+}
+
+.timer__hold {
+  height: 56px;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-6);
+  border: var(--border) solid var(--accent);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--fs-button);
+  font-weight: 800;
+  cursor: pointer;
 }
 
 /* Satz-Kacheln als Knöpfe (Story 2.5): ändern, vorplanen, „+ Satz“ */
@@ -1319,8 +1398,8 @@ button.set-tile {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  min-height: 64px;
-  padding: var(--space-2) var(--space-5);
+  min-height: 56px;
+  padding: var(--space-1) var(--space-5);
   border-radius: var(--radius-lg);
   background: var(--surface-card);
 }
@@ -1351,10 +1430,6 @@ button.set-tile {
   font-size: var(--fs-balance-count);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-}
-
-.balance__fresh {
-  margin: var(--space-4) var(--space-1) 0;
 }
 
 .balance__duration {
@@ -1395,6 +1470,51 @@ button.set-tile {
 .value-field__last--up {
   color: var(--accent);
   font-weight: 700;
+}
+
+/* Zweizeilige Hinweise: Die negativen Ränder nutzen die Leerräume darüber und darunter, damit die
+   Erfassung ohne Scrollen passt. */
+.value-field__last.value-field__last--wrap {
+  max-width: 100%;
+  margin: -2px 0 -6px;
+  line-height: 1.1;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+/* Vorschlag zum Antippen: 44 px hoch, Text wie der Hinweis. */
+.value-field__suggest {
+  position: relative;
+  z-index: 1;
+  min-height: var(--touch-min);
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: var(--fs-label);
+  cursor: pointer;
+}
+
+/* Alle Sätze fertig: Wertfelder halten unsichtbar den Platz, darüber der Hinweis. */
+.value-done {
+  position: relative;
+  flex: none;
+}
+
+.value-done__space {
+  visibility: hidden;
+}
+
+.value-done__text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0 var(--space-5);
+  font-size: var(--fs-button);
+  font-weight: 700;
+  text-align: center;
 }
 
 /* Geräte-Notiz als Schild unten links in der Bühne */
@@ -2018,13 +2138,16 @@ button.set-tile {
   background: var(--surface-card);
 }
 
+/* Immer untereinander: nebeneinander passen „Wiederholungen“ oder „Gelernte Stufen“ nicht. */
 .mode-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-2);
 }
 
 .mode-button {
+  flex: none;
+  width: 100%;
   height: 56px;
   padding: 0 var(--space-2);
   border: var(--border) solid var(--outline-subtle);
@@ -2240,10 +2363,11 @@ button.set-tile {
 }
 
 /* Trainingstag: Bearbeiten und Weitertrainieren nebeneinander (FR-30) */
+/* 28 px Abstand: „Weitertrainieren“ nicht aus Versehen statt „Bearbeiten“. */
 .day-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-7);
 }
 
 .day-hint {
@@ -2292,4 +2416,358 @@ button.set-tile {
   gap: 6px;
   font-size: var(--fs-button-small);
   white-space: nowrap;
+}
+
+/* Plan-Assistent */
+.wizard-hint {
+  font-weight: 400;
+}
+
+.wizard-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.wizard-row {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.wizard-row--4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.wizard-row--3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.wizard-choice {
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
+  border: var(--border) solid var(--outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wizard-row .wizard-choice {
+  padding: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.wizard-choice--on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.wizard-go {
+  margin-top: var(--space-6);
+}
+
+.assistant-card {
+  border-color: var(--accent);
+}
+
+.explain__line {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-label);
+  line-height: 1.35;
+}
+
+.proposal-note {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: var(--border) dashed var(--outline);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-label);
+}
+
+.proposal-plan {
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.proposal-plan__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+}
+
+.proposal-plan__name {
+  margin: 0;
+  font-size: var(--fs-plan-name);
+  font-weight: 800;
+}
+
+.proposal-plan__time {
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.proposal-plan__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.proposal-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 64px;
+  border-top: 1px solid var(--surface-control);
+}
+
+.proposal-row .pk {
+  width: 56px;
+  height: 53px;
+}
+
+.proposal-row__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-label);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+.proposal-row__amount {
+  flex: none;
+  font-size: var(--fs-section);
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.volume-list {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  list-style: none;
+}
+
+.volume-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 0;
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.volume-row b {
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-row--prio {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* Coach */
+.coach-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-4) 14px;
+  border: var(--border) solid var(--outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.coach-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.coach-card__name {
+  font-size: var(--fs-plan-name);
+  font-weight: 800;
+}
+
+.coach-card__time {
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.coach-card__meta,
+.coach-card__list {
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.coach-resume {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-bottom: var(--space-2);
+  text-align: left;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
+.coach-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 52px;
+}
+
+.coach-top__info {
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.coach-top__info b {
+  color: var(--ink-primary);
+}
+
+.coach-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.coach-phase {
+  margin: 0;
+  font-size: var(--fs-coach-phase);
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--ink-secondary);
+}
+
+.coach-run--work .coach-phase {
+  color: var(--accent);
+}
+
+.coach-name {
+  margin: 0;
+  hyphens: auto;
+  overflow-wrap: break-word;
+}
+
+.coach-stage {
+  display: flex;
+  justify-content: center;
+  height: var(--coach-stage-height);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.coach-run--work .coach-stage {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.coach-stage .stage__pik {
+  height: 100%;
+  line-height: 0;
+}
+
+.coach-stage .stage__pik svg {
+  width: auto;
+  height: 100%;
+}
+
+.coach-digits {
+  margin: 0;
+  font-size: var(--fs-coach-digits);
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.coach-run--paused .coach-digits {
+  color: var(--ink-secondary);
+}
+
+.coach-progress {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--surface-control);
+}
+
+.coach-progress__bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+}
+
+.coach-cue {
+  margin: 0;
+  font-size: var(--fs-section);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.coach-easier {
+  margin: 0;
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.coach-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.coach-buttons__main {
+  height: 72px;
+}
+
+.coach-buttons__skip {
+  width: 100%;
+  height: 72px;
+  padding: 0 var(--space-2);
+}
+
+.coach-done__text {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-list-title);
+  font-weight: 700;
+}
+
+.coach-run--done .button-continue {
+  margin-top: var(--space-6);
+}
+
+.coach-safety-short {
+  margin: var(--space-3) 0 0;
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.proposal-row__own {
+  display: block;
+  font-weight: 400;
+  color: var(--accent);
 }

@@ -17,6 +17,8 @@ import * as strengthScreen from './screens/strength.js';
 import * as homeEdit from './screens/home-edit.js';
 import * as exercisesScreen from './screens/exercises.js';
 import * as backupScreen from './screens/backup.js';
+import * as planWizard from './screens/plan-wizard.js';
+import * as coachScreen from './screens/coach.js';
 import * as todayPicker from './screens/today-picker.js';
 import * as exerciseSettingsScreen from './screens/exercise-settings.js';
 import { runningTraining } from '../domain/training.js';
@@ -30,6 +32,10 @@ function screenFor(view, route) {
   if (parsed.screen === 'kraft') return strengthScreen.render(view);
   if (parsed.screen === 'uebungen') return exercisesScreen.render(view);
   if (parsed.screen === 'sicherung') return backupScreen.render(view);
+  if (parsed.screen === 'assistent') return planWizard.render(view);
+  if (parsed.screen === 'coach') return coachScreen.render(view);
+  if (parsed.screen === 'coach-lauf') return coachScreen.renderRun(view);
+  if (parsed.screen === 'vorschlag') return planWizard.renderProposal(view);
   if (parsed.screen === 'uebung') return exerciseSettingsScreen.render(view, { exerciseId: parsed.exerciseId });
   if (parsed.screen === 'heim') {
     const plan = view.data.plans.find((p) => p.id === parsed.planId);

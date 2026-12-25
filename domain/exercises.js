@@ -17,11 +17,25 @@ export function hasWeight(entry) {
   return !(entry.grp === BODYWEIGHT || entry.chip === BODYWEIGHT);
 }
 
-// Standard-Ziel einer Übung: 3 × 10 Wiederholungen; die Planke 3 × 60 Sekunden.
+// Körpergewicht-Übungen, die man wahlweise mit Zusatzgewicht macht (z. B. Scheibe vor der Brust),
+// mit den üblichen Einstiegsstufen der Gewichtsleiter.
+export const OPTIONAL_WEIGHT_DEFAULTS = Object.freeze({ hyper: Object.freeze([10, 15]), 'russian-twist': Object.freeze([4, 6, 8]) });
+
+// Halteübungen (Modus Sekunden) und ihr Standard-Ziel.
+export const HOLD_DEFAULTS = Object.freeze({ plank: 60, seitstuetz: 30, 'hollow-hold': 30 });
+
+// Abweichendes Standard-Ziel (Wdh.) für Core-Übungen, die man üblicherweise mit mehr Wiederholungen macht.
+export const TARGET_DEFAULTS = Object.freeze({ 'russian-twist': 20, bergsteiger: 20, 'fahrrad-crunch': 20, beinschere: 20, 'reverse-crunch': 12, superman: 12 });
+
+// Standard-Ziel einer Übung: 3 × 10 Wiederholungen; Halteübungen in Sekunden.
+// extraWeight: Körpergewicht-Übung mit wahlweisem Zusatzgewicht (Gewichtsfeld, leer = ohne Gewicht).
 export function defaultSettings(entry) {
-  const base = { sets: 3, target: 10, mode: 'reps', ladder: [], note: '', step: 'ladder' };
-  if (entry && entry.id === 'plank') return { ...base, mode: 'secs', target: 60 };
-  return base;
+  const base = { sets: 3, target: 10, mode: 'reps', ladder: [], note: '', step: 'ladder', extraWeight: false };
+  const id = entry && entry.id;
+  if (id && Object.hasOwn(HOLD_DEFAULTS, id)) return { ...base, mode: 'secs', target: HOLD_DEFAULTS[id] };
+  const withTarget = id && Object.hasOwn(TARGET_DEFAULTS, id) ? { ...base, target: TARGET_DEFAULTS[id] } : base;
+  if (id && Object.hasOwn(OPTIONAL_WEIGHT_DEFAULTS, id)) return { ...withTarget, extraWeight: true, ladder: [...OPTIONAL_WEIGHT_DEFAULTS[id]] };
+  return withTarget;
 }
 
 // Standard überlagert mit den gespeicherten Abweichungen in data.exercises[id].
@@ -32,7 +46,16 @@ export function exerciseSettings(data, catalog, id) {
   const merged = { ...base, ...own };
   merged.ladder = Array.isArray(own.ladder) ? [...own.ladder] : base.ladder;
   merged.step = own.step === 'kg1' ? 'kg1' : 'ladder';
+  merged.extraWeight = typeof own.extraWeight === 'boolean' ? own.extraWeight : base.extraWeight;
   return merged;
+}
+
+// Gewichtsfeld einer Übung: 'required' (Gerät/Hantel), 'optional' (Körpergewicht mit wahlweisem
+// Zusatzgewicht – leer heißt ohne) oder 'none' (Körpergewicht).
+export function weightMode(data, catalog, id) {
+  const entry = findExercise(catalog, id);
+  if (hasWeight(entry ?? null)) return 'required';
+  return exerciseSettings(data, catalog, id).extraWeight ? 'optional' : 'none';
 }
 
 // Gerätechip ohne Fragezeichen und Leerraum am Ende („Matrix S75?“ → „Matrix S75“).

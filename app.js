@@ -4,16 +4,21 @@ import { createStore, indexedDbAdapter } from './shell/store.js';
 import { loadCatalog } from './shell/catalog.js';
 import { now, newId } from './shell/clock.js';
 import { actions } from './domain/actions.js';
-import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, screenKey, acceptsInput, BACKUP_ROUTE, PLANS_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE, DEFAULT_ROUTE } from './domain/ui-state.js';
+import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, screenKey, acceptsInput, BACKUP_ROUTE, PLANS_ROUTE, COACH_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE, DEFAULT_ROUTE } from './domain/ui-state.js';
 import { prefill, nextSetNo, entryState } from './domain/entry.js';
 import { runningTraining, isEmptyTraining, autoEndedEmpty } from './domain/training.js';
 import { suggestion } from './domain/progress.js';
-import { findExercise, hasWeight, exerciseSettings } from './domain/exercises.js';
+import { findExercise, hasWeight, exerciseSettings, weightMode } from './domain/exercises.js';
 import { parseKg } from './ui/format.js';
 import { renderApp, renderBlocked } from './ui/render.js';
 import { syncStage, stopStage, toggleStageFrame } from './ui/pictogram.js';
 import { syncTimer } from './ui/timer.js';
 import { createWakeLock } from './shell/wakelock.js';
+import { createSpeech } from './shell/speech.js';
+import { timerState } from './domain/timer.js';
+import { findProgram, buildCues, cuesBetween, sessionElapsed } from './domain/coach.js';
+import { coachView } from './ui/screens/coach.js';
+import { adoptionArgs } from './ui/screens/plan-wizard.js';
 import { shareOrDownload, pickFileText } from './shell/backup-file.js';
 import { makeBackup, backupFileName, parseBackup } from './domain/backup.js';
 
@@ -29,6 +34,7 @@ let catalog = [];
 const scrollByRoute = new Map();
 let renderedRoute = null;
 const wake = createWakeLock();
+const speech = createSpeech();
 // Schutz vor Fehltipps: Zeitpunkt des letzten Bildschirmwechsels (performance.now, nur für die Sperre).
 let renderedScreen = null;
 let screenChangedAt = -Infinity;
@@ -37,6 +43,8 @@ function render() {
   const { data, ui, saveFailed } = store.getState();
   if (renderedRoute !== null) scrollByRoute.set(renderedRoute, window.scrollY);
   root.innerHTML = renderApp({ data, ui, saveFailed, catalog, now: now() });
+  // Lage des Bestätigungsdialogs über CSSOM setzen (die Sicherheitsregel CSP verbietet Inline-Styles).
+  for (const el of root.querySelectorAll('[data-top]')) el.style.top = `${Number(el.dataset.top)}px`;
   if (location.hash !== ui.route) history.replaceState(null, '', ui.route);
   window.scrollTo(0, scrollByRoute.get(ui.route) ?? 0);
   renderedRoute = ui.route;
@@ -46,10 +54,17 @@ function render() {
     screenChangedAt = performance.now();
   }
   focusNameField();
-  syncStage(root, catalog); // Piktogramm-Animation nur auf der Erfassung (eigenes Element)
+  const onCoach = parseRoute(ui.route).screen === 'coach-lauf';
+  const covered = onCoach ? Boolean(ui.overlay || (ui.coach && ui.coach.pausedAt !== null)) : Boolean(ui.timer || ui.overlay);
+  syncStage(root, catalog, { covered }); // Piktogramm-Animation nur auf der Erfassung, nie verdeckt
   syncTimer(root, now); // Timer-Ziffern zählen in ihrem eigenen Element
   // „Bleibt an“ wirkt, solange ein Training läuft (AD-9).
-  wake.set(runningTraining(data) && data.settings.wakeMode === 'on' ? 'on' : 'auto');
+  // Coach-Einheit läuft: Bildschirm immer an (Wake Lock), sonst wie eingestellt.
+  const coachRunning = onCoach && ui.coach && ui.coach.pausedAt === null && !(coachView(ui, now()) || { done: true }).done;
+  wake.set(coachRunning ? 'always' : runningTraining(data) && data.settings.wakeMode === 'on' ? 'on' : 'auto');
+  // Breite von Fortschrittsbalken über CSSOM (CSP ohne Inline-Styles)
+  for (const el of root.querySelectorAll('[data-p]')) el.style.width = `${Number(el.dataset.p) / 10}%`;
+  syncCoach();
 }
 
 // Das Namens-Blatt bekommt sofort den Fokus, damit die Tastatur erscheint.
@@ -86,7 +101,7 @@ function navigate(route) {
 function openEntry(exerciseId) {
   const { data, ui } = store.getState();
   const setNo = nextSetNo(data, exerciseId);
-  return store.dispatch('ui.openEntry', { exerciseId, setNo, prefill: prefill(data, ui, exerciseId, setNo) });
+  return store.dispatch('ui.openEntry', { exerciseId, setNo, prefill: prefill(data, ui, exerciseId, setNo, catalog) });
 }
 
 // „Satz fertig ✓“: saveSet → Bestätigung → nächsten Satz vorbelegen → nach 1,5 s Bestätigung schließen.
@@ -94,17 +109,25 @@ function openEntry(exerciseId) {
 let saving = false;
 let toastTimer = null;
 async function saveCurrentSet() {
-  const { data, ui } = store.getState();
+  let { data, ui } = store.getState();
   if (saving || (ui.overlay && ui.overlay.kind === 'toast')) return;
-  const draft = ui.entry;
+  let draft = ui.entry;
   const parsed = parseRoute(ui.route);
   if (!draft || parsed.screen !== 'entry' || draft.exerciseId !== parsed.exerciseId) return;
   const { training, goal, setNo, allDone } = entryState(data, draft.exerciseId, catalog, draft);
   if (!training || allDone || draft.setNo !== setNo) return;
-  const weighted = hasWeight(findExercise(catalog, draft.exerciseId));
-  if (weighted && draft.weight === null) return;
+  const wmode = weightMode(data, catalog, draft.exerciseId);
+  if (wmode === 'required' && draft.weight === null) return;
+  // Halteübung: Wurde der Halte-Timer gestoppt, zählt die gehaltene Zeit (auch ohne „Zeit übernehmen“).
+  // Werden die Sekunden danach mit +/− geändert, verwirft ui.adjustSecs den gestoppten Timer.
+  const hold = ui.timer && ui.timer.kind === 'hold' ? timerState(ui.timer, now()) : null;
+  if (goal.mode === 'secs' && hold && hold.stopped) {
+    await store.dispatch('ui.takeTime');
+    ({ data, ui } = store.getState());
+    draft = ui.entry;
+  }
   const set = {
-    weight: weighted ? draft.weight : null,
+    weight: wmode === 'none' ? null : draft.weight,
     reps: goal.mode === 'secs' ? null : draft.reps,
     secs: goal.mode === 'secs' ? draft.secs : null,
   };
@@ -181,6 +204,12 @@ async function reconcileAndCheckRoute(preferredRoute) {
 function onVisibilityChange() {
   if (document.visibilityState !== 'visible') {
     stopStage();
+    // Coach: beim Sperren oder App-Wechsel anhalten, Ansagen stoppen (JavaScript ruht dann ohnehin).
+    const c = store.getState().ui.coach;
+    if (c && c.pausedAt === null) {
+      speech.stop();
+      store.dispatch('ui.coachPause').catch(console.error);
+    }
     return;
   }
   reconcileAndCheckRoute().catch(console.error);
@@ -196,8 +225,11 @@ function weightExerciseId(ui) {
 function adjustWeight(args) {
   const exerciseId = weightExerciseId(store.getState().ui);
   if (!exerciseId) return false;
-  const { ladder, step } = exerciseSettings(store.getState().data, catalog, exerciseId);
-  return store.dispatch('ui.adjustWeight', { dir: Number(args.dir), ladder, step });
+  const { data } = store.getState();
+  const { ladder, step } = exerciseSettings(data, catalog, exerciseId);
+  // Wahlweises Zusatzgewicht: „−“ unter 0 kg führt zurück zu „ohne Gewicht“.
+  const optional = weightMode(data, catalog, exerciseId) === 'optional';
+  return store.dispatch('ui.adjustWeight', { dir: Number(args.dir), ladder, step, optional });
 }
 
 // „OK“ der Zifferntastatur: gültiger Wert → Stufe lernen (addLadderStep) und ins Feld; sonst Rand gestrichelt.
@@ -225,12 +257,13 @@ async function keypadOk() {
   }
 }
 
-// Timer-Knopf: Halteübung (Modus Sekunden) zählt von der Ziel-Zeit herunter, sonst Pause hoch.
+// Timer-Knopf und „Halten starten“: Halteübung (Modus Sekunden) zählt vom eingestellten Sekundenwert
+// (sonst Ziel-Zeit) herunter, sonst Pause hoch.
 function startTimerManually() {
   const { data, ui } = store.getState();
   if (!ui.entry) return false;
   const { goal } = entryState(data, ui.entry.exerciseId, catalog);
-  if (goal.mode === 'secs') return store.dispatch('ui.startTimer', { kind: 'hold', durationSecs: goal.target });
+  if (goal.mode === 'secs') return store.dispatch('ui.startTimer', { kind: 'hold', durationSecs: ui.entry.secs > 0 ? ui.entry.secs : goal.target });
   return store.dispatch('ui.startTimer', { kind: 'pause' });
 }
 
@@ -253,7 +286,7 @@ function openEditSet(args) {
   return store.dispatch('ui.openEditSet', {
     setId: set.id,
     setNo: n,
-    weighted: set.weight !== null,
+    weighted: set.weight !== null || weightMode(data, catalog, exerciseId) === 'optional',
     mode: set.secs !== null ? 'secs' : 'reps',
     weight: set.weight,
     reps: set.reps,
@@ -291,6 +324,11 @@ function openDialog(args, event) {
 
 // Zerstörende Wahl im Dialog; je Dialog eine Funktion (spätere Stories ergänzen CONFIRMS).
 const CONFIRMS = {
+  async 'coach-stop'() {
+    speech.stop();
+    await store.dispatch('ui.closeAll');
+    await store.dispatch('ui.coachStop');
+  },
   async 'replace-data'() {
     const text = pendingBackupText;
     pendingBackupText = null;
@@ -464,6 +502,112 @@ async function loadBackup(args, event) {
   await openDialog({ dialog: 'replace-data', exportedAt: String(parsed.exportedAt), trainings: String(parsed.summary.trainings), plans: String(parsed.summary.plans) }, tap);
 }
 
+// Plan-Assistent: vorgeschlagene Pläne übernehmen (IDs aus der Schale), danach „Pläne“ mit kurzer Bestätigung.
+let adopting = false;
+async function adoptGeneratedPlans() {
+  if (adopting) return;
+  adopting = true;
+  try {
+    const { data, ui } = store.getState();
+    const args = adoptionArgs({ data, ui, catalog }, newId);
+    const ok = args.plans.length ? await store.dispatch('adoptPlans', args) : false;
+    if (!ok) {
+      await store.dispatch('ui.openSheet', { sheet: 'message', title: 'Nicht übernommen', text: 'Die Pläne konnten nicht angelegt werden. Bitte Auswahl ändern und noch einmal versuchen.' });
+      return;
+    }
+    await navigate(PLANS_ROUTE);
+    const n = args.plans.length;
+    await store.dispatch('ui.openSheet', {
+      sheet: 'message',
+      title: n === 1 ? 'Plan übernommen' : `${n} Pläne übernommen`,
+      text: 'Sie stehen jetzt bei den Studio-Plänen und auf der Startseite. Gewichte trägt die App beim ersten Training mit Ihnen ein.',
+    });
+  } finally {
+    adopting = false;
+  }
+}
+
+// --- Coach-Bereich: Takt aus Startzeit und Pausen, Ansagen zu festen Zeitpunkten, Ziffern einmal pro Sekunde ---
+let coachTimer = null;
+let coachLast = null; // vergangene Zeit beim letzten Takt (ms)
+let coachResync = true;
+let coachCues = { key: null, cues: [] };
+let lastCoachSkip = 0;
+
+function cuesFor(program) {
+  if (coachCues.key !== program.key) coachCues = { key: program.key, cues: buildCues(program) };
+  return coachCues.cues;
+}
+
+function syncCoach() {
+  clearTimeout(coachTimer);
+  coachTimer = null;
+  const { ui } = store.getState();
+  if (!ui.coach && parseRoute(ui.route).screen === 'coach-lauf') {
+    store.dispatch('ui.navigate', { route: COACH_ROUTE }).catch(console.error); // keine Einheit (z. B. Adresse von Hand)
+    return;
+  }
+  const running = ui.coach && ui.coach.pausedAt === null && parseRoute(ui.route).screen === 'coach-lauf';
+  if (!running) {
+    coachResync = true;
+    // Einheit verlassen (Zurück-Geste, anderer Reiter): anhalten statt still weiterlaufen
+    if (ui.coach && ui.coach.pausedAt === null && parseRoute(ui.route).screen !== 'coach-lauf') {
+      speech.stop();
+      store.dispatch('ui.coachPause').catch(console.error);
+    }
+    return;
+  }
+  const step = () => {
+    coachTimer = null;
+    const st = store.getState();
+    const c = st.ui.coach;
+    if (!c || c.pausedAt !== null || parseRoute(st.ui.route).screen !== 'coach-lauf') return;
+    const program = findProgram(c.programKey);
+    const t = now();
+    const el = sessionElapsed(c, t);
+    if (coachResync || coachLast === null || el < coachLast) {
+      // Nach Start oder Überspringen: Ansagen der letzten 1,5 s noch sprechen (z. B. „Pause. Als Nächstes …“);
+      // nach „Weiter“ nichts wiederholen.
+      coachLast = coachResync === 'resume' ? el : el - 1500;
+      coachResync = false;
+    }
+    if (st.ui.coachVoice !== false) for (const cue of cuesBetween(cuesFor(program), coachLast, el)) speech.say(cue.text);
+    coachLast = el;
+    const v = coachView(st.ui, t);
+    if (!v) return;
+    if (v.done) {
+      if (!root.querySelector('.coach-run--done')) render();
+      return;
+    }
+    const seg = root.querySelector('[data-coach-seg]');
+    if (!seg || seg.dataset.coachSeg !== v.segKey) {
+      render(); // neuer Abschnitt: ganzer Bildschirm (Name, Piktogramm, Hinweis)
+      return;
+    }
+    const digits = root.querySelector('[data-coach-digits]');
+    if (digits && digits.textContent !== v.digits) digits.textContent = v.digits;
+    const bar = root.querySelector('[data-coach-bar]');
+    if (bar) bar.style.width = `${(v.progress * 100).toFixed(1)}%`;
+    coachTimer = setTimeout(step, 1000 - (el % 1000) + 15);
+  };
+  step();
+}
+
+function coachStart(args) {
+  const { ui } = store.getState();
+  // iOS: Sprache muss im Tipp freigeschaltet werden
+  if (ui.coachVoice !== false) speech.unlock(' '); // stilles Freischalten, die erste Ansage folgt sofort
+  coachResync = true;
+  return store.dispatch('ui.coachStart', { programKey: args.programKey });
+}
+
+function coachResume() {
+  const { ui } = store.getState();
+  if (ui.coachVoice !== false) speech.unlock(' ');
+  coachResync = 'resume';
+  return store.dispatch('ui.coachResume');
+}
+
 // Befehle der Schale, die vor einer Aktion etwas aus der Seite lesen müssen.
 const COMMANDS = {
   submitPlanName: (args) => submitPlanName(args.planKind),
@@ -472,7 +616,34 @@ const COMMANDS = {
   saveSet: () => saveCurrentSet(),
   toggleStageFrame: () => toggleStageFrame(),
   'ui.adjustWeight': (args) => adjustWeight(args),
+  adoptPlans: () => adoptGeneratedPlans(),
+  coachStart: (args) => coachStart(args),
+  coachResume: () => coachResume(),
+  coachPause: () => {
+    speech.stop();
+    return store.dispatch('ui.coachPause');
+  },
+  coachSkip: () => {
+    // Doppeltipp-Schutz (AD-15): höchstens ein Abschnitt pro 700 ms
+    const t = now();
+    if (t - lastCoachSkip < 700) return;
+    lastCoachSkip = t;
+    speech.stop();
+    coachResync = true;
+    return store.dispatch('ui.coachSkip');
+  },
+  coachStopAsk: async (args, event) => {
+    // Erst anhalten, dann fragen: Zeit und Ansagen laufen hinter dem Dialog nicht weiter.
+    speech.stop();
+    await store.dispatch('ui.coachPause');
+    return openDialog({ dialog: 'coach-stop' }, event);
+  },
+  setExtraWeight: (args) => store.dispatch('setExtraWeight', { exerciseId: args.exerciseId, on: args.on === 'true' }),
   keypadOk: () => keypadOk(),
+  // „↑ 45 kg probieren“: Wert aus data-weight (Text) als Zahl.
+  'ui.setWeight': (args) => store.dispatch('ui.setWeight', { weight: Number(args.weight) }),
+  // Sprungmarken in Übungsliste und Auswahl (ohne Zustandswechsel).
+  scrollToGroup: (args) => document.getElementById(args.target)?.scrollIntoView({ block: 'start' }),
   startTimer: () => startTimerManually(),
   openEditSet: (args) => openEditSet(args),
   saveEditSet: () => saveEditSet(),
@@ -547,6 +718,11 @@ async function start() {
   if (status !== 'ready') {
     root.innerHTML = renderBlocked(status);
     return;
+  }
+  // Coach-Einheit lief beim Schließen: angehalten wiederherstellen (Stimme braucht wieder einen Tipp auf „Weiter“)
+  {
+    const c = store.getState().ui.coach;
+    if (c && c.pausedAt === null) await store.dispatch('ui.coachPause');
   }
 
   // Erst Auto-Ende (AD-12), dann die Route: ein Hash in der Adresse hat Vorrang, ohne Hash gilt

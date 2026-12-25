@@ -86,11 +86,14 @@ export function projectedSets(entry, lastNo) {
   return out;
 }
 
-// Einzige Vorbelegungs-Funktion (AD-5): { weight, reps, secs } für Satz `setNo`.
+export const LONG_BREAK_MS = 21 * 86_400_000;
+
+// Einzige Vorbelegungs-Funktion (AD-5): { weight, reps, secs } für Satz `setNo`, dazu ggf. `hint`
+// und bei Erhöhung bzw. Rückstufung `hintWeight` (vorgeschlagenes Gewicht).
 // Satz 1: erster Satz des letzten Trainings; Satz n > 1: gespeicherter Satz n − 1 dieses Trainings,
 // mit einem geplanten Wert aus ui.entry.planned nach der Vorbelegungsregel.
 // Ohne Vorgeschichte: Gewicht leer, Wdh. bzw. Sek. = Ziel.
-export function prefill(data, ui, exerciseId, setNo) {
+export function prefill(data, ui, exerciseId, setNo, catalog = null) {
   const training = runningTraining(data);
   const goal = goalOf(data, training, exerciseId);
   const saved = setsOf(training, exerciseId);
@@ -100,17 +103,31 @@ export function prefill(data, ui, exerciseId, setNo) {
   if (setNo > 1) source = saved[setNo - 2] ?? saved[saved.length - 1] ?? null;
   if (source && planned) source = followRule(planned, source);
   let hint = null;
+  let hintWeight = null;
   if (!source) {
     const prev = previousTrainingFor(data, exerciseId, training ? training.startedAt : Infinity);
     source = prev ? setsOf(prev, exerciseId)[0] ?? null : null;
     // Vorschlag des letzten Trainings (AD-14, geändert 2026-12-12): Satz 1 behält das Gewicht vom letzten Mal;
     // Erhöhung bzw. Rückstufung erscheint nur als Hinweis ('up' | 'down'), Nik entscheidet selbst.
-    const sg = prev && source ? suggestion(data, prev.id, exerciseId) : null;
-    if (sg) hint = sg.kind;
+    const sg = prev && source ? suggestion(data, prev.id, exerciseId, catalog) : null;
+    if (sg) {
+      hint = sg.kind;
+      hintWeight = sg.weight;
+    }
+    // Lange Pause (≥ 3 Wochen seit dem letzten Training dieser Übung): Hinweis „leichter anfangen“,
+    // schont Sehnen und Gelenke; das Gewicht bleibt, Nik entscheidet (wie bei ↑/↓).
+    if (prev && training && training.startedAt - prev.startedAt >= LONG_BREAK_MS && source && numOrNull(source.weight) !== null) {
+      hint = 'pause';
+      // Eine Stufe leichter als Vorschlag zum Antippen (ohne Katalog bzw. ohne kleinere Stufe: nur der Hinweis)
+      const st = exerciseSettings(data, catalog, exerciseId);
+      const down = stepWeight(st.ladder, source.weight, -1, st.step);
+      hintWeight = typeof down === 'number' && down > 0 && down < source.weight ? down : null;
+    }
   }
   const weight = source ? numOrNull(source.weight) : null;
-  if (goal.mode === 'secs') return { weight, reps: null, secs: (source && numOrNull(source.secs)) ?? goal.target, ...(hint ? { hint } : {}) };
-  return { weight, reps: (source && numOrNull(source.reps)) ?? goal.target, secs: null, ...(hint ? { hint } : {}) };
+  const extra = { ...(hint ? { hint } : {}), ...(hintWeight !== null ? { hintWeight } : {}) };
+  if (goal.mode === 'secs') return { weight, reps: null, secs: (source && numOrNull(source.secs)) ?? goal.target, ...extra };
+  return { weight, reps: (source && numOrNull(source.reps)) ?? goal.target, secs: null, ...extra };
 }
 
 

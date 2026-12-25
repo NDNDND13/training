@@ -49,7 +49,21 @@ export function validShape(d) {
       isNum(t.startedAt) && numOrNull(t.endedAt) && Array.isArray(t.sets) && t.sets.every(setOk)
   );
   const checksOk = (d.homeChecks || []).every((h) => isObj(h) && isStr(h.planId) && typeof h.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.day));
-  return plansOk && trainingsOk && checksOk;
+  // Ziele und Übungs-Einstellungen: nur die erwarteten Typen (Zahlen werden in Texte eingesetzt).
+  // Bereiche wie GOAL_LIMITS (sets 1–5, Ziel 1–600 für Wdh. oder Sekunden), Leiter-Stufen 0–999 kg.
+  const intOpt = (v, lo, hi) => v === undefined || (Number.isInteger(v) && v >= lo && v <= hi);
+  const goalOk = (g) => isObj(g) && intOpt(g.sets, 1, 5) && intOpt(g.target, 1, 600) && (g.mode === undefined || g.mode === 'reps' || g.mode === 'secs');
+  const goalsOk = d.trainings.every((t) => !isObj(t) || t.goals === undefined || (isObj(t.goals) && Object.values(t.goals).every(goalOk)));
+  const exOk = (e) =>
+    goalOk(e) &&
+    (e.ladder === undefined || (Array.isArray(e.ladder) && e.ladder.length <= 60 && e.ladder.every((w) => isNum(w) && w > 0 && w <= 999))) &&
+    (e.note === undefined || typeof e.note === 'string') &&
+    (e.step === undefined || e.step === 'ladder' || e.step === 'kg1') &&
+    (e.extraWeight === undefined || typeof e.extraWeight === 'boolean');
+  const exercisesOk = d.exercises === undefined || (isObj(d.exercises) && Object.values(d.exercises).every(exOk));
+  const settingsOk = d.settings === undefined || (isObj(d.settings) && (d.settings.wakeMode === undefined || d.settings.wakeMode === 'auto' || d.settings.wakeMode === 'on') &&
+      (d.settings.lastBackupAt === undefined || d.settings.lastBackupAt === null || isNum(d.settings.lastBackupAt)));
+  return plansOk && trainingsOk && checksOk && goalsOk && exercisesOk && settingsOk;
 }
 
 // Liest den Text einer Datei: { ok: true, exportedAt, data, summary } oder { ok: false, reason: 'invalid'|'newer' }.

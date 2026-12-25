@@ -6,6 +6,7 @@ export const IDLE_MS = 5 * 60 * 1000;
 
 export function createWakeLock({ doc = globalThis.document, nav = globalThis.navigator } = {}) {
   let wanted = false;
+  let always = false; // Coach-Einheit: ohne 5-Minuten-Frist (man berührt das Handy beim Mitmachen nicht)
   let sentinel = null;
   let idleTimer = null;
   const supported = !!(nav && nav.wakeLock && typeof nav.wakeLock.request === 'function');
@@ -42,7 +43,7 @@ export function createWakeLock({ doc = globalThis.document, nav = globalThis.nav
 
   function armIdle() {
     clearTimeout(idleTimer);
-    if (wanted) idleTimer = setTimeout(release, IDLE_MS);
+    if (wanted && !always) idleTimer = setTimeout(release, IDLE_MS);
   }
 
   function onTouch() {
@@ -59,10 +60,12 @@ export function createWakeLock({ doc = globalThis.document, nav = globalThis.nav
   }
 
   return {
-    // 'on' = Bleibt an, sonst Auto-Sperre.
+    // 'on' = Bleibt an (5-Minuten-Frist), 'always' = an ohne Frist (Coach), sonst Auto-Sperre.
     set(mode) {
-      const next = mode === 'on';
-      if (next === wanted) return;
+      const next = mode === 'on' || mode === 'always';
+      const nextAlways = mode === 'always';
+      if (next === wanted && nextAlways === always) return;
+      always = nextAlways;
       wanted = next;
       if (wanted) onTouch();
       else {

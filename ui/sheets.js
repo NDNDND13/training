@@ -5,6 +5,7 @@ import { iconDumbbell, iconHouseOutline, iconCheck } from './icons.js';
 import { setDetail, formatKg, escapeHtml } from './format.js';
 import { renderKeypad } from './keypad.js';
 import { renderDialog } from './dialog.js';
+import { weightMode } from '../domain/exercises.js';
 import { weightField, amountField } from './screens/entry.js';
 
 function sheet(titleText, body) {
@@ -62,7 +63,7 @@ function renderToast(overlay) {
 function renderEditSetSheet(o) {
   return sheet(
     `Satz ${o.setNo} ändern`,
-    `<div class="value-fields">${o.weighted ? weightField(`Satz ${o.setNo} · Gewicht`, o.weight, '') : ''}${amountField(o, o.mode, !o.weighted)}</div>` +
+    `<div class="value-fields">${o.weighted ? weightField(`Satz ${o.setNo} · Gewicht`, o.weight, '') : ''}${amountField(o, o.mode, !o.weighted, o.setNo)}</div>` +
       `<div class="sheet__buttons"><button type="button" class="button-continue" data-action="saveEditSet">Änderung speichern</button>${cancelButton}</div>` +
       `<div class="sheet__danger"><button type="button" class="button-outline" data-action="openDialog" data-dialog="delete-set" data-set-id="${escapeHtml(o.setId)}" data-set-no="${o.setNo}">Satz löschen</button></div>`
   );
@@ -142,7 +143,9 @@ export function renderOverlay(view) {
   if (overlay && (overlay.kind === 'keypad' || overlay.kind === 'dialog')) {
     const below = overlay.under ? renderSheetOverlay(overlay.under, view) : '';
     if (overlay.kind === 'dialog') return below + renderDialog(overlay, view);
-    return below + renderKeypad(overlay, overlay.target === 'ladder' ? 'Neue Stufe' : 'Gewicht eingeben');
+    const exerciseId = overlay.under?.exerciseId ?? view.ui.entry?.exerciseId;
+    const optional = overlay.target === 'entry-weight' && Boolean(exerciseId) && weightMode(view.data, view.catalog, exerciseId) === 'optional';
+    return below + renderKeypad(overlay, overlay.target === 'ladder' ? 'Neue Stufe' : 'Gewicht eingeben', { optional });
   }
   if (!overlay || overlay.kind !== 'sheet') return '';
   return renderSheetOverlay(overlay, view);

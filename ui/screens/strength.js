@@ -61,7 +61,7 @@ export function render(view) {
     `<div class="explain"><h2 class="explain__title">So wird gerechnet</h2><ol class="explain__list">` +
     `<li>Für jede Übung mit Gewicht nimmt die App das Durchschnittsgewicht Ihrer Sätze je Training.</li>` +
     `<li>Start ist der Mittelwert der ersten 3 Trainings, Jetzt der Mittelwert der letzten 3 (bei weniger als 6 Trainings je die Hälfte, mindestens 1).</li>` +
-    `<li>Daraus wird berechnet, um wie viel Prozent es gestiegen ist. Der Gesamtwert ist der Mittelwert über alle Übungen mit mindestens 2 Trainings.</li>` +
+    `<li>Daraus wird berechnet, um wie viel Prozent es gestiegen ist. Der Gesamtwert ist der Mittelwert über alle Übungen mit mindestens 2 Trainings. Übungen mit wahlweisem Zusatzgewicht zählen erst ab 3 Trainings mit Gewicht.</li>` +
     `<li>Ein Satz, dessen Gewicht weniger als die Hälfte oder mehr als das Doppelte der anderen Sätze beträgt, gilt als Tippfehler und zählt nicht. Er ist mit „? zählt nicht“ markiert; im Trainingstag können Sie ihn unter „Bearbeiten“ korrigieren.</li></ol></div>` +
     `<h2 class="section-title">Die einzelnen Übungen</h2><ul class="card-list">${rows}</ul>` +
     `<p class="meta strength-mean">Mittelwert der ${s.parts.length === 1 ? 'einen Übung' : `${s.parts.length} Übungen`}</p></section>`

@@ -1,8 +1,9 @@
 // Fortschritt (AD-4, AD-14): alles berechnet, nichts gespeichert.
 
 import { setsOf, previousTrainingFor, trainingDuration } from './training.js';
+import { memo, trainingsByExercise } from './memo.js';
 import { goalOf, stepWeight } from './entry.js';
-import { exerciseSettings } from './exercises.js';
+import { exerciseSettings, weightMode } from './exercises.js';
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -78,6 +79,11 @@ export function countedSets(sets, reference = null) {
 
 // Gezählte Sätze einer Übung in einem Training; Vergleichswert ist das Ø-Gewicht im letzten Training (AD-11).
 export function countedSetsIn(data, training, exerciseId) {
+  if (!training || training.endedAt === null) return countedSetsRaw(data, training, exerciseId);
+  return memo(data, `counted|${training.id}|${exerciseId}`, () => countedSetsRaw(data, training, exerciseId));
+}
+
+function countedSetsRaw(data, training, exerciseId) {
   const sets = setsOf(training, exerciseId);
   if (!sets.some((s) => num(s.weight) !== null)) return sets;
   const prev = training ? previousTrainingFor(data, exerciseId, training.startedAt) : null;
@@ -99,14 +105,32 @@ export function compareExercise(prevSets, curSets) {
   return cmp(a, b);
 }
 
+// So viele Wdh. unter dem Ziel darf jeder Ziel-Satz nach einer Erhöhung bleiben, damit sie als ↑ zählt.
+export const RAISE_TOLERANCE_REPS = 2;
+
+// Mehr Gewicht als letztes Mal und jeder Ziel-Satz mit mindestens Ziel − 2 Wdh. (nur Wiederholungs-Übungen).
+function raisedAndHeld(data, training, exerciseId, prevSets, curSets) {
+  const prevMax = maxWeight(prevSets);
+  const curMax = maxWeight(curSets);
+  if (curMax === null || (prevMax !== null && curMax <= prevMax)) return false;
+  const goal = goalOf(data, training, exerciseId);
+  if (goal.mode === 'secs' || curSets.length < goal.sets) return false;
+  // Alle Ziel-Sätze mit dem höheren Gewicht (nur den letzten Satz schwerer zu machen zählt nicht)
+  return curSets
+    .slice(0, goal.sets)
+    .every((s) => num(s.weight) !== null && (prevMax === null || s.weight > prevMax) && (num(s.reps) ?? -Infinity) >= goal.target - RAISE_TOLERANCE_REPS);
+}
+
 // Pfeil einer Übung in einem Training gegenüber dem letzten Training dieser Übung (AD-11).
-// null: ausgelassen oder ohne Vergleich.
+// Einer Erhöhung gefolgt und dabei nah am Ziel geblieben → ↑, sonst die Pfeilregel. null: ausgelassen oder ohne Vergleich.
 export function exerciseArrow(data, training, exerciseId) {
   const cur = countedSetsIn(data, training, exerciseId);
   if (!cur.length) return null;
   const prev = previousTrainingFor(data, exerciseId, training.startedAt);
   if (!prev) return null;
-  return compareExercise(countedSetsIn(data, prev, exerciseId), cur);
+  const prevSets = countedSetsIn(data, prev, exerciseId);
+  if (raisedAndHeld(data, training, exerciseId, prevSets, cur)) return 'up';
+  return compareExercise(prevSets, cur);
 }
 
 // Übungen eines Trainings: Plan-Kopie plus Übungen mit Sätzen, die nicht im Plan standen.
@@ -137,6 +161,21 @@ export function balance(data, trainingId) {
 // Erhöhung erst, wenn der letzte Ziel-Satz das Ziel deutlich übertrifft (AD-14, B7).
 export const UP_MARGIN_REPS = 2;
 export const UP_MARGIN_SECS = 10;
+// Großer nächster Schritt (z. B. 10 → 12,5 kg = +25 %) braucht mehr Wiederholungen im letzten Satz, damit man
+// mit dem neuen Gewicht noch etwa das Ziel schafft (Epley). Höchstens Ziel + UP_MARGIN_MAX.
+export const UP_MARGIN_MAX = 6;
+// Körpergewicht mit wahlweisem Zusatzgewicht: Hinweis auf die erste Stufe, wenn alle Ziel-Sätze Ziel + 5 schaffen.
+export const ADD_WEIGHT_MARGIN = 5;
+
+// Nötige Wdh. im letzten Ziel-Satz für eine Erhöhung von `cur` auf `next` kg (mindestens Ziel + 2).
+// Epley (1RM = w · (1 + r/30)) nach r umgestellt, so dass mit `next` noch etwa Ziel − 1 Wdh. gelingen:
+// r ≥ next/cur · (30 + Ziel − 1) − 30. Obergrenze Ziel + UP_MARGIN_MAX, damit große Stufen nicht unerreichbar werden.
+export function repsNeeded(cur, next, target) {
+  const min = target + UP_MARGIN_REPS;
+  if (!(cur > 0) || !(next > cur)) return min;
+  const need = Math.ceil((next / cur) * (30 + target - 1) - 30 - 1e-9);
+  return Math.min(target + UP_MARGIN_MAX, Math.max(min, need));
+}
 
 // Doppelte Progression (AD-14): wertet die Ziel-Sätze 1…goals[id].sets des Trainings aus (Extra-Sätze zählen nicht).
 // Erreicht jeder das Ziel und übertrifft der letzte Ziel-Satz es um UP_MARGIN_REPS (Sekunden: UP_MARGIN_SECS)
@@ -149,15 +188,20 @@ export function suggestion(data, trainingId, exerciseId, catalog = null) {
   const goal = goalOf(data, training, exerciseId, catalog);
   const sets = setsOf(training, exerciseId);
   const judged = sets[goal.sets - 1];
-  if (!judged || num(judged.weight) === null) return null;
+  if (!judged) return null;
+  if (num(judged.weight) === null) return bodyweightSuggestion(data, catalog, exerciseId, goal, sets);
   if (!countedSetsIn(data, training, exerciseId).includes(judged)) return null; // Fehleingabe (AD-14)
   const amountOf = (s) => (goal.mode === 'secs' ? num(s.secs) : num(s.reps));
   const amount = amountOf(judged);
   if (amount === null) return null;
   const { ladder, step } = exerciseSettings(data, catalog, exerciseId);
-  const margin = goal.mode === 'secs' ? UP_MARGIN_SECS : UP_MARGIN_REPS;
-  const allReached = sets.slice(0, goal.sets).every((s) => (amountOf(s) ?? -Infinity) >= goal.target);
-  if (allReached && amount >= goal.target + margin) return { kind: 'up', weight: stepWeight(ladder, judged.weight, 1, step) };
+  const next = stepWeight(ladder, judged.weight, 1, step);
+  const needed = goal.mode === 'secs' ? goal.target + UP_MARGIN_SECS : repsNeeded(judged.weight, next, goal.target);
+  const targetSets = sets.slice(0, goal.sets);
+  const allReached = targetSets.every((s) => (amountOf(s) ?? -Infinity) >= goal.target);
+  // Alle Ziel-Sätze mit mindestens dem bewerteten Gewicht (sonst war es kein voller Durchgang mit diesem Gewicht).
+  const sameWeight = targetSets.every((s) => num(s.weight) !== null && s.weight >= judged.weight);
+  if (allReached && sameWeight && amount >= needed) return { kind: 'up', weight: next };
   const prev = previousTrainingFor(data, exerciseId, training.startedAt);
   const prevFirst = prev ? setsOf(prev, exerciseId)[0] : null;
   const raised = prevFirst && num(prevFirst.weight) !== null && num(sets[0].weight) !== null && sets[0].weight > prevFirst.weight;
@@ -168,13 +212,26 @@ export function suggestion(data, trainingId, exerciseId, catalog = null) {
   return null;
 }
 
+// Körpergewicht mit wahlweisem Zusatzgewicht (z. B. Hyperextension): schafft jeder Ziel-Satz Ziel + 5,
+// Hinweis auf die erste Stufe der Leiter („↑ … 10 kg“). Reine Körpergewicht-Übungen: kein Vorschlag.
+function bodyweightSuggestion(data, catalog, exerciseId, goal, sets) {
+  if (goal.mode !== 'reps' || weightMode(data, catalog, exerciseId) !== 'optional') return null;
+  const targetSets = sets.slice(0, goal.sets);
+  if (targetSets.length < goal.sets || !targetSets.every((s) => num(s.weight) === null && (num(s.reps) ?? -1) >= goal.target + ADD_WEIGHT_MARGIN)) return null;
+  const weight = stepWeight(exerciseSettings(data, catalog, exerciseId).ladder, null, 1);
+  return weight ? { kind: 'up', weight } : null;
+}
+
 // Beendete Trainings mit Sätzen dieser Übung, zeitlich aufsteigend: [{ training, sets, counted }].
 // `sets` sind alle gespeicherten Sätze, `counted` die für Auswertungen (ohne Fehleingaben).
 export function exerciseHistory(data, exerciseId) {
-  return (data.trainings || [])
-    .filter((t) => t && t.endedAt !== null && setsOf(t, exerciseId).length)
-    .sort((a, b) => a.startedAt - b.startedAt)
-    .map((training) => ({ training, sets: setsOf(training, exerciseId), counted: countedSetsIn(data, training, exerciseId) }));
+  return memo(data, `history|${exerciseId}`, () =>
+    (trainingsByExercise(data).get(exerciseId) || []).map((training) => ({
+      training,
+      sets: setsOf(training, exerciseId),
+      counted: countedSetsIn(data, training, exerciseId),
+    }))
+  );
 }
 
 // Letzter gespeicherter Satz einer Übung aus dem jüngsten beendeten Training oder null (Übungsliste).

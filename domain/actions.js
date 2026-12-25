@@ -2,7 +2,7 @@
 // Form jeder Aktion: (data, args, ctx) => neues data, ctx = { now, newId, catalog }.
 // Nie mutieren, immer eine Kopie zurückgeben; bei ungültigen Argumenten werfen.
 
-import { findExercise, exerciseSettings, hasWeight } from './exercises.js';
+import { findExercise, exerciseSettings, hasWeight, weightMode, defaultSettings } from './exercises.js';
 import { runningTraining, reconcile, setsOf, dropEmptyExtras, isEmptyTraining } from './training.js';
 import { localDay } from './dates.js';
 import { parseBackup, restoredData } from './backup.js';
@@ -100,12 +100,12 @@ function saveSet(data, args = {}, ctx = {}) {
   const ownGoal = training.goals && training.goals[exerciseId];
   const settings = exerciseSettings(data, ctx.catalog, exerciseId);
   const goal = ownGoal ?? { sets: settings.sets, target: settings.target, mode: settings.mode };
-  const weighted = hasWeight(findExercise(ctx.catalog, exerciseId));
+  const wmode = weightMode(data, ctx.catalog, exerciseId);
 
   let weight = null;
-  if (weighted) {
+  if (wmode === 'required' || (wmode === 'optional' && args.weight !== null && args.weight !== undefined)) {
     if (!isCount(args.weight)) throw new TypeError('saveSet: Gewicht ungültig');
-    weight = args.weight;
+    weight = wmode === 'optional' && args.weight === 0 ? null : args.weight; // 0 kg Zusatzgewicht = ohne
   }
   let reps = null;
   let secs = null;
@@ -157,7 +157,13 @@ function findSet(data, args, name) {
 function updateSet(data, args = {}, ctx = {}) {
   const { index, training, setIndex, set } = findSet(data, args, 'updateSet');
   const next = { ...set };
-  if (set.weight !== null) {
+  // Wahlweises Zusatzgewicht: Gewicht darf leer bleiben oder dazukommen.
+  const optional = weightMode(data, ctx.catalog, set.exerciseId) === 'optional';
+  if (optional && args.weight === undefined) {
+    next.weight = set.weight; // ohne Angabe bleibt das Gewicht
+  } else if (optional && (args.weight === null || args.weight === 0)) {
+    next.weight = null; // 0 kg Zusatzgewicht = ohne Gewicht
+  } else if (set.weight !== null || optional) {
     if (!isCount(args.weight)) throw new TypeError('updateSet: Gewicht ungültig');
     next.weight = args.weight;
   }
@@ -241,22 +247,52 @@ function deleteTraining(data, args = {}) {
 
 // Lernt ein Gewicht als Stufe der Gewichtsleiter (AD-13): auf 0,25 kg gerundet, aufsteigend, ohne Doppel.
 // Nur Abweichungen werden gespeichert (AD-3). Nur „OK“ der Zifferntastatur und „+ Stufe“ rufen das auf.
+// Leiter speichern – nur wenn sie vom Standard abweicht (AD-3).
+function withLadder(own, ladder, catalog, id) {
+  const base = defaultSettings(findExercise(catalog, id) ?? { id }).ladder;
+  const same = Array.isArray(base) && base.length === ladder.length && base.every((w, i) => w === ladder[i]);
+  if (!same) return { ...own, ladder };
+  const { ladder: _drop, ...rest } = own;
+  return rest;
+}
+
 function addLadderStep(data, args = {}, ctx = {}) {
   const { exerciseId } = args;
   const entry = findExercise(ctx.catalog, exerciseId);
   if (typeof exerciseId !== 'string' || !exerciseId || (Array.isArray(ctx.catalog) && !entry)) {
     throw new Error(`addLadderStep: Übung ${exerciseId} gibt es nicht`);
   }
-  if (!hasWeight(entry)) throw new Error('addLadderStep: Übung ohne Gewicht');
+  if (!hasWeight(entry) && weightMode(data, ctx.catalog, exerciseId) !== 'optional') throw new Error('addLadderStep: Übung ohne Gewicht');
   const raw = args.weight;
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw > 999) throw new TypeError('addLadderStep: Gewicht ungültig');
   const weight = Math.round(raw * 4) / 4;
   if (weight <= 0) throw new TypeError('addLadderStep: Gewicht ungültig');
   const own = data.exercises[exerciseId] && typeof data.exercises[exerciseId] === 'object' ? data.exercises[exerciseId] : {};
-  const ladder = Array.isArray(own.ladder) ? own.ladder : [];
+  // Ausgangspunkt ist die wirksame Leiter (mit Standard-Stufen, z. B. 10/15 kg bei der Hyperextension).
+  const ladder = exerciseSettings(data, ctx.catalog, exerciseId).ladder;
   if (ladder.includes(weight)) return data;
   const next = [...ladder, weight].sort((a, b) => a - b);
-  return { ...data, exercises: { ...data.exercises, [exerciseId]: { ...own, ladder: next } } };
+  return { ...data, exercises: { ...data.exercises, [exerciseId]: withLadder(own, next, ctx.catalog, exerciseId) } };
+}
+
+// Zusatzgewicht bei einer Körpergewicht-Übung ein- oder ausschalten (Übungs-Einstellungen).
+// Nur Abweichungen vom Standard werden gespeichert (AD-3).
+function setExtraWeight(data, args = {}, ctx = {}) {
+  const { exerciseId } = args;
+  const entry = findExercise(ctx.catalog, exerciseId);
+  if (typeof exerciseId !== 'string' || !exerciseId || (Array.isArray(ctx.catalog) && !entry)) {
+    throw new Error(`setExtraWeight: Übung ${exerciseId} gibt es nicht`);
+  }
+  if (hasWeight(entry)) throw new Error('setExtraWeight: Übung hat ohnehin Gewicht');
+  if (typeof args.on !== 'boolean') throw new TypeError('setExtraWeight: an oder aus');
+  const own = data.exercises[exerciseId] && typeof data.exercises[exerciseId] === 'object' ? data.exercises[exerciseId] : {};
+  const next = { ...own };
+  if (args.on === defaultSettings(entry).extraWeight) delete next.extraWeight;
+  else next.extraWeight = args.on;
+  const exercises = { ...data.exercises };
+  if (Object.keys(next).length) exercises[exerciseId] = next;
+  else delete exercises[exerciseId];
+  return { ...data, exercises };
 }
 
 // Schritte bei + und − (FR-13, AD-13): 'ladder' (Standard, nicht gespeichert) oder 'kg1'.
@@ -266,7 +302,7 @@ function setStepMode(data, args = {}, ctx = {}) {
   if (typeof exerciseId !== 'string' || !exerciseId || (Array.isArray(ctx.catalog) && !entry)) {
     throw new Error(`setStepMode: Übung ${exerciseId} gibt es nicht`);
   }
-  if (Array.isArray(ctx.catalog) && !hasWeight(entry)) throw new Error('setStepMode: Übung ohne Gewicht');
+  if (Array.isArray(ctx.catalog) && weightMode(data, ctx.catalog, exerciseId) === 'none') throw new Error('setStepMode: Übung ohne Gewicht');
   if (step !== 'ladder' && step !== 'kg1') throw new TypeError('setStepMode: ladder oder kg1');
   const own = data.exercises[exerciseId] && typeof data.exercises[exerciseId] === 'object' ? data.exercises[exerciseId] : {};
   const next = { ...own };
@@ -380,11 +416,11 @@ function toggleHomeCheck(data, args = {}, ctx = {}) {
 }
 
 // Stufe aus der Gewichtsleiter entfernen (Übungs-Einstellungen, FR-13).
-function removeLadderStep(data, args = {}) {
-  const own = data.exercises[args.exerciseId];
-  const ladder = own && Array.isArray(own.ladder) ? own.ladder : [];
+function removeLadderStep(data, args = {}, ctx = {}) {
+  const own = data.exercises[args.exerciseId] && typeof data.exercises[args.exerciseId] === 'object' ? data.exercises[args.exerciseId] : {};
+  const ladder = exerciseSettings(data, ctx.catalog, args.exerciseId).ladder;
   if (!ladder.includes(args.weight)) throw new Error('removeLadderStep: Stufe gibt es nicht');
-  return { ...data, exercises: { ...data.exercises, [args.exerciseId]: { ...own, ladder: ladder.filter((w) => w !== args.weight) } } };
+  return { ...data, exercises: { ...data.exercises, [args.exerciseId]: withLadder(own, ladder.filter((w) => w !== args.weight), ctx.catalog, args.exerciseId) } };
 }
 
 // Sicherung erfolgreich geteilt bzw. heruntergeladen (AD-9).
@@ -406,7 +442,56 @@ function postponeBackup(data, args = {}) {
   return { ...data, settings: { ...data.settings, backupPostponedTrainingId: args.trainingId } };
 }
 
+// Plan-Assistent: übernimmt die vorgeschlagenen Pläne als Studio-Pläne (AD-3) und setzt die Ziele der Übungen –
+// aber nur dort, wo Nik noch kein eigenes Ziel eingestellt hat (eigene Ziele bleiben, gelten global).
+// args = { plans: [{ id, name, exerciseIds }], goals: { [exerciseId]: { sets, target, mode } } }
+function adoptPlans(data, args = {}, ctx = {}) {
+  if (typeof ctx.now !== 'number') throw new TypeError('adoptPlans: now fehlt');
+  const list = Array.isArray(args.plans) ? args.plans : [];
+  if (!list.length || list.length > 7) throw new TypeError('adoptPlans: keine Pläne');
+  const names = new Set(data.plans.map((p) => p.name));
+  const plans = [...data.plans];
+  for (const p of list) {
+    if (typeof p.id !== 'string' || !p.id || plans.some((x) => x.id === p.id)) throw new Error('adoptPlans: id fehlt oder doppelt');
+    const ids = Array.isArray(p.exerciseIds) ? [...new Set(p.exerciseIds)] : [];
+    if (!ids.length || (Array.isArray(ctx.catalog) && ids.some((id) => !findExercise(ctx.catalog, id)))) throw new Error('adoptPlans: Übung unbekannt');
+    const base = typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 60) : 'Plan';
+    let name = base;
+    for (let n = 2; names.has(name); n++) name = `${base.slice(0, 55)} (${n})`;
+    names.add(name);
+    plans.push({ id: p.id, kind: 'studio', name, exerciseIds: ids, createdAt: ctx.now });
+  }
+  const exercises = { ...data.exercises };
+  const goals = args.goals && typeof args.goals === 'object' ? args.goals : {};
+  const changed = [];
+  for (const [id, g] of Object.entries(goals)) {
+    if (!g || typeof g !== 'object') continue;
+    const own = exercises[id] && typeof exercises[id] === 'object' ? exercises[id] : {};
+    if (own.sets !== undefined || own.target !== undefined || own.mode !== undefined) continue; // eigenes Ziel bleibt
+    if (!list.some((p) => p.exerciseIds.includes(id))) continue;
+    const mode = g.mode === 'secs' ? 'secs' : 'reps';
+    const [tmin, tmax] = GOAL_LIMITS[mode];
+    if (!Number.isInteger(g.sets) || g.sets < 1 || g.sets > 5 || !Number.isInteger(g.target) || g.target < tmin || g.target > tmax) continue;
+    const base = defaultSettings(findExercise(ctx.catalog, id) ?? { id });
+    if (g.sets === base.sets && g.target === base.target && mode === base.mode) continue; // nur Abweichungen (AD-3)
+    exercises[id] = { ...own, sets: g.sets, target: g.target, mode };
+    changed.push(id);
+  }
+  // Läuft ein Training mit diesen Übungen, gilt das neue Ziel dort sofort (wie setGoal, AD-3)
+  const running = runningTraining(data);
+  let trainings = data.trainings;
+  const hit = running ? changed.filter((id) => running.exerciseIds.includes(id) || (running.goals && running.goals[id])) : [];
+  if (hit.length) {
+    const goalsNext = { ...running.goals };
+    for (const id of hit) goalsNext[id] = { sets: exercises[id].sets, target: exercises[id].target, mode: exercises[id].mode };
+    trainings = data.trainings.map((t) => (t === running ? { ...t, goals: goalsNext } : t));
+  }
+  return { ...data, plans, exercises, trainings };
+}
+
 export const actions = Object.freeze({
+  adoptPlans,
+  setExtraWeight,
   deleteTraining,
   discardTraining,
   addTrainingExercise,

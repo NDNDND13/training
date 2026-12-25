@@ -2,6 +2,7 @@
 
 import { setsOf } from './training.js';
 import { exerciseArrow, trainingExerciseIds, countedSetsIn } from './progress.js';
+import { memo } from './memo.js';
 import { localDay, dayToMs, isoWeek, weekdayShort, monthKey } from './dates.js';
 
 // Tagespfeil: ↑ bei mehr ↑ als ↓, → bei Gleichstand, sonst ↓; ohne Vergleich null.
@@ -26,6 +27,10 @@ export const endedTrainings = (data) => (data.trainings || []).filter((t) => t &
 // Monate (neueste oben) → Wochen (neueste oben) → Tageszeilen (in der Woche zeitlich aufsteigend).
 // Zeile: { kind: 'studio', trainingId, at, weekday, name, arrow } | { kind: 'home', at, weekday, name }.
 export function historyMonths(data) {
+  return memo(data, 'historyMonths', () => historyMonthsRaw(data));
+}
+
+function historyMonthsRaw(data) {
   const rows = [];
   for (const t of endedTrainings(data)) {
     rows.push({ kind: 'studio', trainingId: t.id, at: t.startedAt, weekday: weekdayShort(t.startedAt), name: t.planName, arrow: dayArrow(data, t) });

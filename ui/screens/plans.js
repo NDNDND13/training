@@ -1,8 +1,8 @@
 // Bildschirm „Pläne“: Studio-Pläne, Heim-Einheiten, Knopf „Neuer Plan“. Leere Abschnitte entfallen.
 
-import { iconDumbbell, iconHouseOutline, iconPlus, iconList, iconArchive } from '../icons.js';
+import { iconDumbbell, iconHouseOutline, iconPlus, iconList, iconArchive, iconSpark } from '../icons.js';
 import { exerciseCount, shortDate } from '../format.js';
-import { planRoute, homeEditRoute, EXERCISES_ROUTE, BACKUP_ROUTE } from '../../domain/ui-state.js';
+import { planRoute, homeEditRoute, EXERCISES_ROUTE, BACKUP_ROUTE, WIZARD_ROUTE } from '../../domain/ui-state.js';
 import { planCard } from './plan-card.js';
 
 function section(title, cards) {
@@ -39,8 +39,10 @@ export function render(view) {
     planCard({ icon: iconList(30), name: 'Übungen', sub: 'Ziel, Gewichtsleiter, Notizen', right: '›', action: { action: 'ui.navigate', route: EXERCISES_ROUTE } }),
     ...extraCards(view),
   ];
+  const assistant = `<button type="button" class="plan-card plan-card--button assistant-card" data-action="ui.navigate" data-route="${WIZARD_ROUTE}"><span class="plan-card__icon">${iconSpark(30)}</span><span class="plan-card__text"><span class="plan-card__name">Plan erstellen lassen</span><span class="plan-card__sub">Ziel wählen – die App stellt den ganzen Plan zusammen</span></span><span class="plan-card__right" aria-hidden="true">›</span></button>`;
   return (
     `<section class="screen" aria-labelledby="screen-title"><h1 class="title" id="screen-title">Pläne</h1>` +
+    `<div class="card-list">${assistant}</div>` +
     `${section('Studio-Pläne', studio)}${section('Zu Hause', home)}${empty}<div class="card-list card-list--spaced">${newPlan}</div>` +
     `${section('Alle Übungen und Daten', more)}</section>`
   );

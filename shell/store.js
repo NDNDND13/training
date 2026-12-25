@@ -14,11 +14,19 @@ export function createStore({ adapter, actions = {}, uiActions = {}, now, newId,
   let saveFailed = false; // true nach einem fehlgeschlagenen Speichern, bis das nächste gelingt
   const listeners = new Set();
 
-  async function persist() {
+  // Akku: nur die Teile schreiben, die sich geändert haben (ein Tipp auf +/− schreibt nicht das ganze Datendokument).
+  // Ist ein Teil nicht gespeichert worden, wird er bei jedem weiteren Speichern mitgeschrieben, bis es gelingt.
+  const dirty = { data: false, ui: false };
+  async function persist(parts = { data: true, ui: true }) {
+    const write = { data: parts.data || dirty.data, ui: parts.ui || dirty.ui };
     try {
-      await adapter.save({ data, ui });
+      await adapter.save({ data: write.data ? data : undefined, ui: write.ui ? ui : undefined });
+      dirty.data = false;
+      dirty.ui = false;
       saveFailed = false;
     } catch (err) {
+      if (write.data) dirty.data = true;
+      if (write.ui) dirty.ui = true;
       saveFailed = true;
       console.error(err);
     }
@@ -62,9 +70,11 @@ export function createStore({ adapter, actions = {}, uiActions = {}, now, newId,
       console.error(err);
       return false;
     }
+    const changed = { data: nextData !== data, ui: nextUi !== ui };
     data = nextData;
     ui = nextUi;
-    await persist();
+    if (!changed.data && !changed.ui) return true; // nichts geändert: nicht speichern, nicht neu zeichnen
+    await persist(changed);
     for (const fn of listeners) {
       try {
         fn();
@@ -101,8 +111,8 @@ export function memoryAdapter(initial = {}) {
       };
     },
     async save({ data, ui }) {
-      kv.set('data', structuredClone(data));
-      kv.set('ui', structuredClone(ui));
+      if (data !== undefined) kv.set('data', structuredClone(data));
+      if (ui !== undefined) kv.set('ui', structuredClone(ui));
       saves += 1;
     },
     peek: (key) => (kv.has(key) ? structuredClone(kv.get(key)) : undefined),
@@ -163,8 +173,8 @@ export function indexedDbAdapter({ dbName = 'trainings-app', storeName = 'kv' } 
       return new Promise((resolve, reject) => {
         const tx = db.transaction(storeName, 'readwrite');
         const kv = tx.objectStore(storeName);
-        kv.put(data, 'data');
-        kv.put(ui, 'ui');
+        if (data !== undefined) kv.put(data, 'data');
+        if (ui !== undefined) kv.put(ui, 'ui');
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error);

@@ -3,9 +3,11 @@
 // Ø-Gewichte der ersten k Trainings, Jetzt = der letzten k, k = min(3, ⌊n/2⌋), mindestens 1;
 // Veränderung = Jetzt ÷ Start − 1; davon der Mittelwert über alle diese Übungen.
 
-import { exerciseHistory, averageWeight, compareExercise, trainingExerciseIds, countedSetsIn } from './progress.js';
-import { setsOf, previousTrainingFor } from './training.js';
+import { exerciseHistory, averageWeight, exerciseArrow, trainingExerciseIds } from './progress.js';
+import { exerciseSettings } from './exercises.js';
+import { setsOf } from './training.js';
 import { weekStart, localDay } from './dates.js';
+import { memo } from './memo.js';
 
 const DAY = 86_400_000;
 export const TREND_WINDOW_MS = 28 * DAY;
@@ -18,6 +20,11 @@ function exerciseIdsWithSets(data) {
 }
 
 export const STRENGTH_MAX_K = 3;
+// Wahlweises Zusatzgewicht (z. B. Hyperextension) zählt erst ab so vielen Trainings mit Gewicht.
+export const OPTIONAL_MIN_TRAININGS = 3;
+
+// Körpergewicht-Übung mit (früher) wahlweisem Zusatzgewicht: nur diese haben die Einstellung extraWeight.
+const optionalWeight = (data, id) => exerciseSettings(data, null, id).extraWeight || typeof data.exercises?.[id]?.extraWeight === 'boolean';
 const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
 
 // Start und Jetzt aus den Ø-Gewichten einer Übung (zeitlich aufsteigend), oder null unter 2 Trainings.
@@ -29,13 +36,28 @@ export function strengthWindow(averages) {
 }
 
 // Beiträge der Übungen bis einschließlich Zeitpunkt `asOf`: [{ exerciseId, first, current, change }].
+// Ø-Gewichte je Übung (zeitlich aufsteigend, mit Startzeit) – einmal je Datenstand berechnet.
+function averagesByExercise(data) {
+  return memo(data, 'strengthAverages', () => {
+    const map = new Map();
+    for (const id of exerciseIdsWithSets(data)) {
+      map.set(
+        id,
+        exerciseHistory(data, id)
+          .map((h) => ({ at: h.training.startedAt, w: averageWeight(h.counted) }))
+          .filter((x) => x.w !== null && x.w > 0)
+      );
+    }
+    return map;
+  });
+}
+
 export function strengthParts(data, asOf = Infinity) {
   const parts = [];
-  for (const id of exerciseIdsWithSets(data)) {
-    const hist = exerciseHistory(data, id)
-      .filter((h) => h.training.startedAt <= asOf)
-      .map((h) => averageWeight(h.counted))
-      .filter((w) => w !== null && w > 0);
+  for (const [id, list] of averagesByExercise(data)) {
+    // Sätze ohne Gewicht fließen nicht in den Schnitt ein, Trainings ganz ohne Gewicht zählen nicht.
+    const hist = list.filter((x) => x.at <= asOf).map((x) => x.w);
+    if (optionalWeight(data, id) && hist.length < OPTIONAL_MIN_TRAININGS) continue;
     const win = strengthWindow(hist);
     if (!win) continue;
     parts.push({ exerciseId: id, first: win.first, current: win.current, change: win.current / win.first - 1 });
@@ -75,6 +97,10 @@ export function changeArrow(now, before) {
 }
 
 export function strengthSummary(data, now) {
+  return memo(data, `strengthSummary|${Math.floor(now / 60000)}`, () => strengthSummaryRaw(data, now));
+}
+
+function strengthSummaryRaw(data, now) {
   const value = strengthValue(data, now);
   if (value === null) return null;
   const series = strengthSeries(data, now);
@@ -98,8 +124,7 @@ export function last30(data, now) {
   }
   let better = 0;
   for (const [id, t] of latest) {
-    const prev = previousTrainingFor(data, id, t.startedAt);
-    if (prev && compareExercise(countedSetsIn(data, prev, id), countedSetsIn(data, t, id)) === 'up') better += 1;
+    if (exerciseArrow(data, t, id) === 'up') better += 1;
   }
   const fromKey = localDay(from);
   const toKey = localDay(now);
