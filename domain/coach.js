@@ -1,5 +1,6 @@
 // Coach-Bereich (Test, 2026-12-25): geführter Core-Zirkel wie eine Trainingsstunde – 7 Übungen, 20 s Pause,
-// 3 Durchgänge. Reine Funktionen: Programme, Zeitplan (Abschnitte mit festen Zeitpunkten) und Ansagen.
+// 3 Durchgänge, wahlweise mit Aufwärmen davor und Dehnen danach. Reine Funktionen: Programme, Zeitplan
+// (Abschnitte mit festen Zeitpunkten) und Ansagen.
 // Eigener Bereich ohne Einfluss auf Pläne, Trainings und Auswertungen.
 
 const S = 1000;
@@ -116,26 +117,125 @@ export const COACH_PROGRAMS = Object.freeze([
 
 export const PREP_SECS = 15; // Zeit für die erste Ansage (ca. 7 s) vor „Drei, zwei, eins“
 
+// Aufwärmen und Dehnen (wahlweise, Schalter „Mit | Ohne“, ui.coachExtras): je 5 Übungen à 30 s, dazwischen
+// 5 s Wechsel mit Ansage der nächsten Übung. Sanft und gelenkschonend (Nik, 54). Piktogramme aus catalog.json;
+// die Dehn-Piktogramme tragen `nurCoach` und erscheinen nicht in den Übungslisten.
+export const EXTRA_SECS = 30;
+export const TRANSITION_SECS = 20; // Übergang vom Aufwärmen in den Zirkel
+export const CHANGE_SECS = 12; // Ansage der nächsten Übung (ca. 7 s) und Startsignal
+export const STRETCH_LEAD_SECS = 18; // nach dem Zirkel: „Zirkel geschafft“ und erste Dehnübung ansagen
+
+export const COACH_WARMUP = Object.freeze([
+  {
+    id: 'kniebeuge',
+    name: 'Langsame Kniebeugen',
+    start: 'Füße hüftbreit. Langsam in die Hocke, nur so tief, wie es angenehm ist.',
+    mid: 'Fersen bleiben am Boden. Ruhig atmen.',
+    easier: 'Weniger tief, an einer Stuhllehne festhalten.',
+  },
+  {
+    id: 'ausfallschritt',
+    name: 'Ausfallschritt im Wechsel',
+    start: 'Abwechselnd ein Schritt nach vorn, das hintere Knie sinkt etwas. Nur halb tief.',
+    mid: 'Oberkörper aufrecht, vorderes Knie über dem Fuß.',
+    easier: 'Kleiner Schritt, an der Wand festhalten.',
+  },
+  {
+    id: 'katze-kuh',
+    name: 'Katze-Kuh',
+    start: 'Vierfüßlerstand. Rücken langsam rund machen, dann sanft durchhängen lassen.',
+    mid: 'Langsam, im Rhythmus des Atems. Der Kopf geht mit.',
+    easier: 'Kleinere Bewegung.',
+  },
+  {
+    id: 'bird-dog',
+    name: 'Vierfüßlerstand langsam',
+    start: 'Rechten Arm und linkes Bein lang strecken, zurück, dann die andere Seite.',
+    mid: 'Langsam. Becken bleibt ruhig.',
+    easier: 'Nur das Bein oder nur den Arm strecken.',
+  },
+  {
+    id: 'hueftheben',
+    name: 'Hüftheben langsam',
+    start: 'Rückenlage, Füße aufstellen. Hüfte langsam heben und wieder senken.',
+    mid: 'Gesäß anspannen, kein Hohlkreuz.',
+    easier: 'Hüfte nur ein Stück heben.',
+  },
+]);
+
+export const COACH_STRETCHES = Object.freeze([
+  {
+    id: 'knie-zur-brust',
+    name: 'Knie zur Brust',
+    start: 'Rückenlage. Beide Knie mit den Händen sanft zur Brust ziehen.',
+    mid: 'Kopf und Schultern liegen locker. Lange ausatmen.',
+    easier: 'Nur ein Knie, das andere Bein bleibt aufgestellt.',
+  },
+  {
+    id: 'beinrueckseite-dehnung',
+    name: 'Beinrückseite dehnen',
+    start: 'Rechtes Bein zuerst: Rückenlage, Bein lang nach oben, sanft heranziehen.',
+    mid: 'Nur ein leichtes Ziehen, kein Schmerz.',
+    easier: 'Handtuch um den Fuß, Knie etwas beugen.',
+    sides: true,
+  },
+  {
+    id: 'sphinx',
+    name: 'Sphinx',
+    start: 'Bauchlage. Unterarme aufstellen, Ellbogen unter den Schultern, Brust sanft heben.',
+    mid: 'Schultern weg von den Ohren. Bauch und Gesäß locker.',
+    easier: 'Brust tiefer, Stirn auf die Hände.',
+  },
+  {
+    id: 'kindhaltung',
+    name: 'Kindhaltung',
+    start: 'Auf die Fersen setzen. Oberkörper sinkt nach vorn, Arme lang auf dem Boden.',
+    mid: 'Ruhig in den Rücken atmen.',
+    easier: 'Ein Kissen zwischen Gesäß und Fersen.',
+  },
+  {
+    id: 'hueftbeuger-dehnung',
+    name: 'Hüftbeuger dehnen',
+    start: 'Rechtes Knie zuerst am Boden. Oberkörper aufrecht, Hüfte langsam nach vorn.',
+    mid: 'Gesäß fest, kein Hohlkreuz.',
+    easier: 'Kissen unter das Knie, an einer Stuhllehne festhalten.',
+    sides: true,
+  },
+]);
+
 export const findProgram = (key) => COACH_PROGRAMS.find((p) => p.key === key) ?? null;
 
-// Zeitplan: Abschnitte { kind: 'prep'|'work'|'rest'|'roundRest', start, end (ms ab Beginn), round, index }.
-// Pausen kündigen die nächste Übung an (index = nächste Übung).
-const timelines = new Map();
-export function buildTimeline(program) {
-  if (timelines.has(program)) return timelines.get(program);
-  const tl = buildTimelineRaw(program);
-  timelines.set(program, tl);
+// Zeitplan: Abschnitte { kind, start, end (ms ab Beginn), round, index }. Pausen kündigen die nächste Übung an
+// (index = nächste Übung). Ohne Aufwärmen und Dehnen: 'prep' | 'work' | 'rest' | 'roundRest'.
+// Mit (`extras`): Vorlauf → 'warmup' (5 × 30 s, dazwischen 'warmupNext' 5 s) → 'rest' (index 0, Übergang
+// zum Zirkel) → Zirkel → 'stretchNext' (index 0: 15 s, sonst 5 s) und 'stretch' (5 × 30 s). Abschnitte von
+// Aufwärmen/Dehnen tragen `block: 'warmup' | 'stretch'` (der Vorlauf mit Aufwärmen auch) und round 0.
+const timelines = { plain: new Map(), extras: new Map() };
+export function buildTimeline(program, { extras = false } = {}) {
+  const cache = extras ? timelines.extras : timelines.plain;
+  if (cache.has(program)) return cache.get(program);
+  const tl = buildTimelineRaw(program, extras);
+  cache.set(program, tl);
   return tl;
 }
 
-function buildTimelineRaw(program) {
+function buildTimelineRaw(program, extras) {
   const segs = [];
   let t = 0;
-  const push = (kind, secs, round, index) => {
-    segs.push({ kind, start: t, end: t + secs * S, round, index });
+  const push = (kind, secs, round, index, block) => {
+    segs.push(block ? { kind, start: t, end: t + secs * S, round, index, block } : { kind, start: t, end: t + secs * S, round, index });
     t += secs * S;
   };
-  push('prep', PREP_SECS, 1, 0);
+  if (extras) {
+    push('prep', PREP_SECS, 0, 0, 'warmup');
+    COACH_WARMUP.forEach((_, i) => {
+      if (i > 0) push('warmupNext', CHANGE_SECS, 0, i, 'warmup');
+      push('warmup', EXTRA_SECS, 0, i, 'warmup');
+    });
+    push('rest', TRANSITION_SECS, 1, 0);
+  } else {
+    push('prep', PREP_SECS, 1, 0);
+  }
   for (let r = 1; r <= program.rounds; r++) {
     program.exercises.forEach((id, i) => {
       push('work', program.work, r, i);
@@ -144,11 +244,23 @@ function buildTimelineRaw(program) {
       else if (r < program.rounds) push('roundRest', program.roundRest, r + 1, 0);
     });
   }
+  if (extras) {
+    COACH_STRETCHES.forEach((_, i) => {
+      push('stretchNext', i === 0 ? STRETCH_LEAD_SECS : CHANGE_SECS, 0, i, 'stretch');
+      push('stretch', EXTRA_SECS, 0, i, 'stretch');
+    });
+  }
   return { segments: segs, total: t };
 }
 
-export function totalSeconds(program) {
-  return buildTimeline(program).total / S;
+export function totalSeconds(program, opts = {}) {
+  return buildTimeline(program, opts).total / S;
+}
+
+// Zeitplan einer laufenden Sitzung (ui.coach): mit oder ohne Aufwärmen und Dehnen, wie beim Start gewählt.
+export function sessionTimeline(session) {
+  const program = session ? findProgram(session.programKey) : null;
+  return program ? buildTimeline(program, { extras: session.extras === true }) : null;
 }
 
 // Zustand zum Zeitpunkt `elapsed` (ms seit Beginn, ohne Pausen).
@@ -160,39 +272,102 @@ export function stateAt(timeline, elapsed) {
   return { done: false, segment, remaining: Math.ceil((segment.end - e) / S), progress: e / timeline.total };
 }
 
+// Übung eines Abschnitts: { id (Piktogramm), name, start, mid, easier, sides }.
+export function segmentExercise(program, segment) {
+  if (segment.block === 'warmup') return COACH_WARMUP[segment.index];
+  if (segment.block === 'stretch') return COACH_STRETCHES[segment.index];
+  const id = program.exercises[segment.index];
+  return { id, ...COACH_EXERCISES[id] };
+}
+
+// Übungsliste des Abschnitts (für „Übung 2 von 5“).
+// Minuten für Aufwärmen bzw. Dehnen (für den Hinweistext, aus dem Zeitplan berechnet).
+export function extrasMinutes(program) {
+  const segs = buildTimeline(program, { extras: true }).segments;
+  const mins = (block) => Math.round(segs.filter((s) => s.block === block).reduce((n, s) => n + s.end - s.start, 0) / 60000);
+  return { warmup: mins('warmup'), stretch: mins('stretch') };
+}
+
+export function blockLength(program, segment) {
+  if (segment.block === 'warmup') return COACH_WARMUP.length;
+  if (segment.block === 'stretch') return COACH_STRETCHES.length;
+  return program.exercises.length;
+}
+
 const ex = (program, index) => COACH_EXERCISES[program.exercises[index]];
 
 // Alle Ansagen mit Zeitpunkt (ms): { at, text }. Der Takt kommt vom Timer, nicht von der Sprache.
-export function buildCues(program, timeline = buildTimeline(program)) {
+const cueLists = { plain: new Map(), extras: new Map() };
+export function buildCues(program, { extras = false } = {}) {
+  const cache = extras ? cueLists.extras : cueLists.plain;
+  if (!cache.has(program)) cache.set(program, buildCuesRaw(program, extras));
+  return cache.get(program);
+}
+
+// Einseitige Halte- und Dehnübungen: Form-Hinweis, Seitenwechsel zur Halbzeit.
+function sideCues(say, s, e) {
+  const len = s.end - s.start;
+  say(s.start + 8 * S, e.mid);
+  say(s.start + len / 2 - 3 * S, 'Gleich Seitenwechsel.');
+  say(s.start + len / 2, 'Seite wechseln.');
+}
+
+function buildCuesRaw(program, extras) {
+  const timeline = buildTimeline(program, { extras });
   const cues = [];
   const say = (at, text) => cues.push({ at, text });
-  for (const s of timeline.segments) {
+  const segs = timeline.segments;
+  for (const s of segs) {
     const len = s.end - s.start;
     if (s.kind === 'prep') {
-      say(s.start, `Wir starten mit: ${ex(program, 0).name}. ${ex(program, 0).start}`);
+      const first = segmentExercise(program, s);
+      say(s.start, s.block === 'warmup' ? `Wir starten mit dem Aufwärmen: ${first.name}. ${first.start}` : `Wir starten mit: ${ex(program, 0).name}. ${ex(program, 0).start}`);
+      say(s.end - 3 * S, 'Drei, zwei, eins, los!');
+    } else if (s.kind === 'warmup') {
+      say(s.start + len / 2, segmentExercise(program, s).mid);
+    } else if (s.kind === 'warmupNext') {
+      const next = segmentExercise(program, s);
+      say(s.start, `Als Nächstes: ${next.name}. ${next.start}`);
       say(s.end - 3 * S, 'Drei, zwei, eins, los!');
     } else if (s.kind === 'work') {
       const e = ex(program, s.index);
-      if (e.sides) {
-        say(s.start + 8 * S, e.mid);
-        say(s.start + len / 2 - 3 * S, 'Gleich Seitenwechsel.');
-        say(s.start + len / 2, 'Seite wechseln.');
-      } else {
-        say(s.start + len / 2, e.mid);
-      }
+      if (e.sides) sideCues(say, s, e);
+      else say(s.start + len / 2, e.mid);
       if (len >= 30 * S) say(s.end - 10 * S, 'Noch zehn Sekunden.');
       const last = s.round === program.rounds && s.index === program.exercises.length - 1;
-      if (last) say(s.end, 'Geschafft! Stark gemacht. Jetzt ruhig dehnen.');
+      if (last && !extras) say(s.end, 'Geschafft! Stark gemacht. Jetzt ruhig dehnen.');
     } else if (s.kind === 'rest') {
       const next = ex(program, s.index);
-      say(s.start, `Pause. Als Nächstes: ${next.name}.`);
-      say(s.start + 6 * S, next.start);
+      // index 0: Übergang vom Aufwärmen in den Zirkel
+      if (s.index === 0) {
+        // Übergang vom Aufwärmen in den Zirkel: in kurzen Teilen, damit nichts abgeschnitten wird
+        say(s.start, 'Aufwärmen geschafft. Jetzt kommt der Zirkel.');
+        say(s.start + 4 * S, `Als Nächstes: ${next.name}.`);
+        say(s.start + 7 * S, next.start);
+      } else {
+        say(s.start, `Pause. Als Nächstes: ${next.name}.`);
+        say(s.start + 6 * S, next.start);
+      }
       say(s.end - 3 * S, 'Drei, zwei, eins, los!');
     } else if (s.kind === 'roundRest') {
       say(s.start, `Durchgang ${s.round - 1} geschafft. Kurz durchatmen.`);
       say(s.start + Math.min(20 * S, len / 3), s.round === program.rounds ? `Letzter Durchgang! Wir starten mit: ${ex(program, 0).name}.` : `Durchgang ${s.round} von ${program.rounds}. Wir starten mit: ${ex(program, 0).name}.`);
       say(s.start + Math.min(28 * S, len / 2), ex(program, 0).start);
       say(s.end - 3 * S, 'Drei, zwei, eins, los!');
+    } else if (s.kind === 'stretchNext') {
+      const next = segmentExercise(program, s);
+      if (s.index === 0) {
+        say(s.start, 'Zirkel geschafft! Stark gemacht. Jetzt dehnen wir in Ruhe.');
+        say(s.start + 5 * S, `Als Nächstes: ${next.name}. ${next.start}`);
+      } else {
+        say(s.start, `Als Nächstes: ${next.name}. ${next.start}`);
+      }
+      say(s.end - 2 * S, 'Und jetzt halten.');
+    } else if (s.kind === 'stretch') {
+      const e = segmentExercise(program, s);
+      if (e.sides) sideCues(say, s, e);
+      else say(s.start + len / 2, e.mid);
+      if (s.index === COACH_STRETCHES.length - 1) say(s.end, 'Geschafft! Stark gemacht. Jetzt gut trinken.');
     }
   }
   return cues.sort((a, b) => a.at - b.at);
@@ -215,5 +390,5 @@ export const COACH_SAFETY = Object.freeze([
   'Atmen Sie weiter. Bei Halteübungen nicht die Luft anhalten oder pressen.',
   'Saubere, langsame Bewegung vor Tempo. Nehmen Sie die leichtere Variante, wann immer Sie sie brauchen.',
   'Unterer Rücken: kein Hohlkreuz. Wenn er sich vom Boden löst, machen Sie die Bewegung kleiner.',
-  'Wärmen Sie sich vorher 3–5 Minuten auf. Bei Bluthochdruck, Herz- oder Bandscheibenproblemen vorher ärztlich abklären.',
+  'Wärmen Sie sich vorher auf – mit „Aufwärmen und Dehnen“ macht der Coach das mit Ihnen. Bei Bluthochdruck, Herz- oder Bandscheibenproblemen vorher ärztlich abklären.',
 ]);

@@ -1475,8 +1475,9 @@ button.set-tile {
 /* Zweizeilige Hinweise: Die negativen Ränder nutzen die Leerräume darüber und darunter, damit die
    Erfassung ohne Scrollen passt. */
 .value-field__last.value-field__last--wrap {
-  max-width: 100%;
-  margin: -2px 0 -6px;
+  align-self: stretch;
+  margin: -2px calc(-1 * var(--space-2)) -6px; /* auch der seitliche Innenabstand: zwei Zeilen statt drei */
+  letter-spacing: -0.2px;
   line-height: 1.1;
   white-space: normal;
   text-wrap: balance;
@@ -1492,6 +1493,24 @@ button.set-tile {
   background: none;
   font-size: var(--fs-label);
   cursor: pointer;
+}
+
+/* „↑ Ziel …“ unter der Zahl: nutzt wie oben die Leerräume. Bei voller Breite steht der Knopf neben der Zahl. */
+.value-field__last.value-field__raise {
+  margin: -8px 0 -12px;
+}
+
+.value-field__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  max-width: 100%;
+}
+
+.value-field__row .value-field__last.value-field__raise {
+  min-width: 0;
+  margin: 0;
 }
 
 /* Alle Sätze fertig: Wertfelder halten unsichtbar den Platz, darüber der Hinweis. */
@@ -2612,6 +2631,12 @@ button.set-tile {
   white-space: nowrap;
 }
 
+.coach-card__extras {
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: var(--accent);
+}
+
 .coach-card__meta,
 .coach-card__list {
   font-size: var(--fs-label);
@@ -2660,7 +2685,11 @@ button.set-tile {
   color: var(--ink-secondary);
 }
 
-.coach-run--work .coach-phase {
+.coach-run--work .coach-phase,
+.coach-run--warmup .coach-phase,
+.coach-run--warmupNext .coach-phase,
+.coach-run--stretchNext .coach-phase,
+.coach-run--stretch .coach-phase {
   color: var(--accent);
 }
 
@@ -2678,7 +2707,9 @@ button.set-tile {
   background: var(--surface-card);
 }
 
-.coach-run--work .coach-stage {
+.coach-run--work .coach-stage,
+.coach-run--warmup .coach-stage,
+.coach-run--stretch .coach-stage {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
@@ -2731,6 +2762,17 @@ button.set-tile {
   margin: 0;
   font-size: var(--fs-label);
   color: var(--ink-secondary);
+}
+
+/* Angehalten: Stimme an/aus nebeneinander (an Stelle von „Leichter: …“, passt ohne Rollen). */
+.mode-row--inline {
+  flex-direction: row;
+}
+
+.mode-row--inline .mode-button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
 }
 
 .coach-buttons {

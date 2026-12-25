@@ -4,6 +4,7 @@ import { setsOf, previousTrainingFor, trainingDuration } from './training.js';
 import { memo, trainingsByExercise } from './memo.js';
 import { goalOf, stepWeight } from './entry.js';
 import { exerciseSettings, weightMode } from './exercises.js';
+import { GOAL_LIMITS } from './actions.js';
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -183,9 +184,10 @@ export function repsNeeded(cur, next, target) {
 // im vorigen Training laut AD-11) und letzter Ziel-Satz ≥ 3 unter Ziel → { kind: 'down', … }.
 // Ohne Gewicht oder wenn ein Ziel-Satz fehlt: null.
 export function suggestion(data, trainingId, exerciseId, catalog = null) {
-  const training = (data.trainings || []).find((t) => t.id === trainingId);
+  const training = (data.trainings || []).find((t) => t && t.id === trainingId);
   if (!training) return null;
   const goal = goalOf(data, training, exerciseId, catalog);
+  if (!Number.isInteger(goal.sets) || goal.sets < 1 || !RAISE_GOAL[goal.mode]) return null;
   const sets = setsOf(training, exerciseId);
   const judged = sets[goal.sets - 1];
   if (!judged) return null;
@@ -220,6 +222,51 @@ function bodyweightSuggestion(data, catalog, exerciseId, goal, sets) {
   if (targetSets.length < goal.sets || !targetSets.every((s) => num(s.weight) === null && (num(s.reps) ?? -1) >= goal.target + ADD_WEIGHT_MARGIN)) return null;
   const weight = stepWeight(exerciseSettings(data, catalog, exerciseId).ladder, null, 1);
   return weight ? { kind: 'up', weight } : null;
+}
+
+// Stillstand: so viele Trainings in Folge mit gleichem Gewicht, ohne mehr Wiederholungen.
+export const STALL_TRAININGS = 3;
+
+// Gewicht, auf dem die Übung feststeckt, sonst null (nur Wiederholungen mit Gewicht). Betrachtet die letzten
+// STALL_TRAININGS beendeten Trainings vor `beforeStartedAt`, je die ersten Ziel-Sätze ohne Fehleingaben (Ziel laut
+// jüngstem davon): alle Ziel-Sätze überall gleich schwer, die Summe der Wdh. nie höher als im Training davor, und im jüngsten
+// haben nicht alle Ziel-Sätze das Ziel erreicht. Fehlt irgendwo ein Ziel-Satz: null (nicht vergleichbar).
+export function stalledWeight(data, exerciseId, beforeStartedAt, catalog = null) {
+  const recent = (trainingsByExercise(data).get(exerciseId) || []).filter((t) => t.startedAt < beforeStartedAt).slice(-STALL_TRAININGS);
+  if (recent.length < STALL_TRAININGS) return null;
+  const goal = goalOf(data, recent[recent.length - 1], exerciseId, catalog);
+  if (goal.mode !== 'reps' || !Number.isInteger(goal.sets) || goal.sets < 1) return null;
+  const runs = recent.map((t) => countedSetsIn(data, t, exerciseId).slice(0, goal.sets));
+  if (runs.some((sets) => sets.length < goal.sets || sets.some((s) => num(s.reps) === null))) return null;
+  const weight = num(runs[0][0].weight);
+  // alle Ziel-Sätze gleich schwer – sonst wären die Wiederholungen nicht vergleichbar
+  if (weight === null || runs.some((sets) => sets.some((s) => num(s.weight) !== weight))) return null;
+  const totals = runs.map(totalAmount);
+  if (totals.some((total, i) => i > 0 && total > totals[i - 1])) return null;
+  return runs[runs.length - 1].every((s) => s.reps >= goal.target) ? null : weight;
+}
+
+// Ziel erhöhen, wo es kein Gewicht zu erhöhen gibt: jeder Ziel-Satz liegt um `margin` über dem Ziel → Ziel + `add`.
+export const RAISE_GOAL = Object.freeze({
+  reps: Object.freeze({ margin: 5, add: 2 }),
+  secs: Object.freeze({ margin: 10, add: 10 }),
+});
+
+// Für reine Körpergewicht-Übungen (Wdh.) und Halteübungen ohne Gewicht: { kind: 'goal', target } oder null.
+// Höchstens bis GOAL_LIMITS; steht das Ziel schon dort, gibt es keinen Vorschlag.
+export function goalSuggestion(data, trainingId, exerciseId, catalog = null) {
+  const training = (data.trainings || []).find((t) => t.id === trainingId);
+  if (!training) return null;
+  const goal = goalOf(data, training, exerciseId, catalog);
+  const secs = goal.mode === 'secs';
+  if (!secs && weightMode(data, catalog, exerciseId) !== 'none') return null;
+  const targetSets = setsOf(training, exerciseId).slice(0, goal.sets);
+  if (targetSets.length < goal.sets) return null;
+  const rule = RAISE_GOAL[goal.mode];
+  const enough = (s) => num(s.weight) === null && (num(secs ? s.secs : s.reps) ?? -Infinity) >= goal.target + rule.margin;
+  if (!targetSets.every(enough)) return null;
+  const target = Math.min(GOAL_LIMITS[goal.mode][1], goal.target + rule.add);
+  return target > goal.target ? { kind: 'goal', target } : null;
 }
 
 // Beendete Trainings mit Sätzen dieser Übung, zeitlich aufsteigend: [{ training, sets, counted }].

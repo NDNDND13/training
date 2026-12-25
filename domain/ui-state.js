@@ -3,7 +3,7 @@
 import { runningTraining } from './training.js';
 import { stepWeight, projectedSets, MAX_TILES } from './entry.js';
 import { timerState } from './timer.js';
-import { findProgram, buildTimeline, stateAt, sessionElapsed } from './coach.js';
+import { findProgram, sessionTimeline, stateAt, sessionElapsed } from './coach.js';
 
 export const DEFAULT_ROUTE = '#/start';
 export const PLANS_ROUTE = '#/plaene';
@@ -243,6 +243,14 @@ function sanitizeOverlay(raw) {
 
 const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+// Vorschlag in der Bestätigung: { kind: 'up'|'down', weight } oder { kind: 'goal', target, mode }.
+function sanitizeSuggestion(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if ((raw.kind === 'up' || raw.kind === 'down') && numOrNull(raw.weight) !== null) return { kind: raw.kind, weight: raw.weight };
+  if (raw.kind === 'goal' && numOrNull(raw.target) !== null) return { kind: 'goal', target: raw.target, mode: raw.mode === 'secs' ? 'secs' : 'reps' };
+  return null;
+}
+
 // Entwurf der Erfassung (AD-5); unbrauchbare Einträge werden verworfen.
 function sanitizeEntry(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.exerciseId !== 'string' || !raw.exerciseId) return null;
@@ -281,15 +289,17 @@ export function restoreUi(raw) {
   if (raw.wizard !== undefined) restored.wizard = sanitizeWizard(raw.wizard);
   if (raw.coach !== undefined) restored.coach = sanitizeCoach(raw.coach);
   if (raw.coachVoice !== undefined) restored.coachVoice = raw.coachVoice !== false;
+  if (raw.coachExtras !== undefined) restored.coachExtras = raw.coachExtras !== false;
   return restored;
 }
 
-// Coach-Sitzung (AD-5): gemerkt werden nur Programm, Startzeit und Pausen – die Uhr rechnet daraus.
+// Coach-Sitzung (AD-5): gemerkt werden nur Programm, Aufwärmen/Dehnen (beim Start gewählt), Startzeit und
+// Pausen – die Uhr rechnet daraus.
 export function sanitizeCoach(raw) {
   if (!raw || typeof raw !== 'object' || !findProgram(raw.programKey)) return null;
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   if (num(raw.startedAt) === null) return null;
-  return { programKey: raw.programKey, startedAt: raw.startedAt, pausedAt: num(raw.pausedAt), pausedTotal: num(raw.pausedTotal) ?? 0 };
+  return { programKey: raw.programKey, extras: raw.extras === true, startedAt: raw.startedAt, pausedAt: num(raw.pausedAt), pausedTotal: num(raw.pausedTotal) ?? 0 };
 }
 
 // Eingaben des Plan-Assistenten (AD-5, nur Bildschirm): Ziele (höchstens 2), Tage, Minuten, Ort.
@@ -374,11 +384,13 @@ function withEditorValues(ui, patch) {
 }
 
 export const uiActions = Object.freeze({
-  // Coach: Einheit starten (Route wechselt in die Einheit, ohne Tab-Leiste).
+  // Coach: Einheit starten (Route wechselt in die Einheit, ohne Tab-Leiste). Aufwärmen und Dehnen nach
+  // dem Schalter (Standard: mit); die Wahl gilt für die ganze Einheit.
   'ui.coachStart'(ui, args = {}, ctx = {}) {
     if (typeof ctx.now !== 'number') throw new TypeError('ui.coachStart: now fehlt');
     if (!findProgram(args.programKey)) throw new TypeError('ui.coachStart: unbekanntes Programm');
-    return { ...ui, route: COACH_RUN_ROUTE, overlay: null, coach: { programKey: args.programKey, startedAt: ctx.now, pausedAt: null, pausedTotal: 0 } };
+    const extras = ui.coachExtras !== false;
+    return { ...ui, route: COACH_RUN_ROUTE, overlay: null, coach: { programKey: args.programKey, extras, startedAt: ctx.now, pausedAt: null, pausedTotal: 0 } };
   },
   'ui.coachPause'(ui, args = {}, ctx = {}) {
     const c = ui.coach;
@@ -394,7 +406,8 @@ export const uiActions = Object.freeze({
   'ui.coachSkip'(ui, args = {}, ctx = {}) {
     const c = ui.coach;
     if (!c || typeof ctx.now !== 'number') return ui;
-    const tl = buildTimeline(findProgram(c.programKey));
+    const tl = sessionTimeline(c);
+    if (!tl) return ui;
     const st = stateAt(tl, sessionElapsed(c, ctx.now));
     if (st.done) return ui;
     const jump = st.segment.end - sessionElapsed(c, ctx.now);
@@ -405,6 +418,10 @@ export const uiActions = Object.freeze({
   },
   'ui.coachVoice'(ui, args = {}) {
     return { ...ui, coachVoice: args.on === true || args.on === 'true' };
+  },
+  // Aufwärmen und Dehnen: Mit | Ohne (gilt für die nächste Einheit).
+  'ui.coachExtras'(ui, args = {}) {
+    return { ...ui, coachExtras: args.on === true || args.on === 'true' };
   },
   // Plan-Assistent: Ziel an/aus (höchstens 2; ein drittes ersetzt das zuerst gewählte).
   'ui.wizardToggleGoal'(ui, args = {}) {
@@ -604,10 +621,7 @@ export const uiActions = Object.freeze({
         weight: numOrNull(args.weight),
         reps: numOrNull(args.reps),
         secs: numOrNull(args.secs),
-        suggestion:
-          args.suggestion && (args.suggestion.kind === 'up' || args.suggestion.kind === 'down') && numOrNull(args.suggestion.weight) !== null
-            ? { kind: args.suggestion.kind, weight: args.suggestion.weight }
-            : null,
+        suggestion: sanitizeSuggestion(args.suggestion),
       },
     };
   },

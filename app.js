@@ -7,7 +7,7 @@ import { actions } from './domain/actions.js';
 import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, screenKey, acceptsInput, BACKUP_ROUTE, PLANS_ROUTE, COACH_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE, DEFAULT_ROUTE } from './domain/ui-state.js';
 import { prefill, nextSetNo, entryState } from './domain/entry.js';
 import { runningTraining, isEmptyTraining, autoEndedEmpty } from './domain/training.js';
-import { suggestion } from './domain/progress.js';
+import { suggestion, goalSuggestion } from './domain/progress.js';
 import { findExercise, hasWeight, exerciseSettings, weightMode } from './domain/exercises.js';
 import { parseKg } from './ui/format.js';
 import { renderApp, renderBlocked } from './ui/render.js';
@@ -104,6 +104,14 @@ function openEntry(exerciseId) {
   return store.dispatch('ui.openEntry', { exerciseId, setNo, prefill: prefill(data, ui, exerciseId, setNo, catalog) });
 }
 
+// Gewicht erhöhen bzw. senken; gibt es dafür nichts, ggf. das Ziel erhöhen (ohne Gewicht, Halten).
+function nextTimeHint(data, trainingId, exerciseId, mode) {
+  const weight = suggestion(data, trainingId, exerciseId, catalog);
+  if (weight) return weight;
+  const goal = goalSuggestion(data, trainingId, exerciseId, catalog);
+  return goal ? { ...goal, mode } : null;
+}
+
 // „Satz fertig ✓“: saveSet → Bestätigung → nächsten Satz vorbelegen → nach 1,5 s Bestätigung schließen.
 // Während die Bestätigung offen ist, wird der Knopf ignoriert (AD-15).
 let saving = false;
@@ -136,7 +144,7 @@ async function saveCurrentSet() {
     const ok = await store.dispatch('saveSet', { id: newId(), trainingId: training.id, exerciseId: draft.exerciseId, setNo, ...set });
     if (!ok) return;
     // Nach dem Satz mit der Nummer der Ziel-Sätze: Vorschlag fürs nächste Mal (AD-14).
-    const hint = setNo === goal.sets ? suggestion(store.getState().data, training.id, draft.exerciseId, catalog) : null;
+    const hint = setNo === goal.sets ? nextTimeHint(store.getState().data, training.id, draft.exerciseId, goal.mode) : null;
     await store.dispatch('ui.showToast', { setNo, ...set, suggestion: hint });
     await openEntry(draft.exerciseId);
     // Pause startet automatisch, außer nach dem letzten Ziel-Satz (Story 2.4).
@@ -531,12 +539,12 @@ async function adoptGeneratedPlans() {
 let coachTimer = null;
 let coachLast = null; // vergangene Zeit beim letzten Takt (ms)
 let coachResync = true;
-let coachCues = { key: null, cues: [] };
 let lastCoachSkip = 0;
 
-function cuesFor(program) {
-  if (coachCues.key !== program.key) coachCues = { key: program.key, cues: buildCues(program) };
-  return coachCues.cues;
+// Ansagen der Sitzung (mit oder ohne Aufwärmen und Dehnen); buildCues merkt sich das Ergebnis selbst.
+function cuesFor(session) {
+  const program = findProgram(session.programKey);
+  return program ? buildCues(program, { extras: session.extras === true }) : [];
 }
 
 function syncCoach() {
@@ -562,7 +570,6 @@ function syncCoach() {
     const st = store.getState();
     const c = st.ui.coach;
     if (!c || c.pausedAt !== null || parseRoute(st.ui.route).screen !== 'coach-lauf') return;
-    const program = findProgram(c.programKey);
     const t = now();
     const el = sessionElapsed(c, t);
     if (coachResync || coachLast === null || el < coachLast) {
@@ -571,7 +578,7 @@ function syncCoach() {
       coachLast = coachResync === 'resume' ? el : el - 1500;
       coachResync = false;
     }
-    if (st.ui.coachVoice !== false) for (const cue of cuesBetween(cuesFor(program), coachLast, el)) speech.say(cue.text);
+    if (st.ui.coachVoice !== false) for (const cue of cuesBetween(cuesFor(c), coachLast, el)) speech.say(cue.text);
     coachLast = el;
     const v = coachView(st.ui, t);
     if (!v) return;
@@ -655,6 +662,12 @@ const COMMANDS = {
   submitRename: () => submitRename(),
   toggleHomeCheck: (args) => store.dispatch('toggleHomeCheck', { id: newId(), planId: args.planId }),
   openGoal: (args) => openGoal(args),
+  // „↑ Ziel 12 Wdh.“ in der Erfassung: nur das Ziel ändert sich (Sätze und Messart bleiben).
+  raiseGoal: (args) => {
+    const target = Number(args.target);
+    if (!args.exerciseId || !Number.isInteger(target)) return false;
+    return store.dispatch('setGoal', { exerciseId: args.exerciseId, target });
+  },
   saveGoal: () => saveGoal(),
   adjustGoalDirect: (args) => adjustGoalDirect(args),
   setMode: (args) => setMode(args),

@@ -1,10 +1,10 @@
 // Erfassung einer Übung (AD-4, AD-5, AD-11): Vorbelegung, Vergleichswerte und Kachel-Daten.
 // Reine Funktionen über `data`; nichts davon wird gespeichert.
 
-import { exerciseSettings } from './exercises.js';
+import { exerciseSettings, weightMode } from './exercises.js';
 import { runningTraining, setsOf, previousTrainingFor } from './training.js';
 // Gegenseitiger Import mit progress.js: nur Funktionen, die erst beim Aufruf gebraucht werden.
-import { suggestion } from './progress.js';
+import { suggestion, stalledWeight, goalSuggestion, countedSetsIn } from './progress.js';
 
 const trainingById = (data, trainingId) =>
   (data && Array.isArray(data.trainings) ? data.trainings : []).find((t) => t && t.id === trainingId) ?? null;
@@ -88,14 +88,34 @@ export function projectedSets(entry, lastNo) {
 
 export const LONG_BREAK_MS = 21 * 86_400_000;
 
+// Eine Stufe leichter als `weight` laut Übungs-Einstellungen; null, wenn es keine kleinere (über 0) gibt.
+function stepDown(data, catalog, exerciseId, weight) {
+  const { ladder, step } = exerciseSettings(data, catalog, exerciseId);
+  const down = stepWeight(ladder, weight, -1, step);
+  return typeof down === 'number' && down > 0 && down < weight ? down : null;
+}
+
+// Stillstand: etwa 5–10 % leichter (Forschung: eine Stufe zurück und neu aufbauen). Leiter: nächste Stufe, die
+// mindestens 5 % leichter ist; im 1-kg-Modus bzw. ohne passende Stufe: 7 % weniger, gerundet (1 kg bzw. 2,5 kg).
+function stallDown(data, catalog, exerciseId, weight) {
+  const { ladder, step } = exerciseSettings(data, catalog, exerciseId);
+  const steps = (Array.isArray(ladder) ? ladder : []).filter((w) => typeof w === 'number' && w > 0 && w <= weight * 0.95 + 1e-9).sort((a, b) => a - b);
+  let down = step !== 'kg1' && steps.length ? steps[steps.length - 1] : null;
+  if (down === null) {
+    const unit = step === 'kg1' ? 1 : WEIGHT_STEP;
+    down = Math.min(weight - unit, Math.round((weight * 0.93) / unit) * unit);
+  }
+  return down > 0 && down < weight ? down : null;
+}
+
 // Einzige Vorbelegungs-Funktion (AD-5): { weight, reps, secs } für Satz `setNo`, dazu ggf. `hint`
-// und bei Erhöhung bzw. Rückstufung `hintWeight` (vorgeschlagenes Gewicht).
+// ('up' | 'down' | 'pause' | 'stall' | 'goal'), das vorgeschlagene Gewicht `hintWeight` bzw. Ziel `hintTarget`.
 // Satz 1: erster Satz des letzten Trainings; Satz n > 1: gespeicherter Satz n − 1 dieses Trainings,
 // mit einem geplanten Wert aus ui.entry.planned nach der Vorbelegungsregel.
 // Ohne Vorgeschichte: Gewicht leer, Wdh. bzw. Sek. = Ziel.
 export function prefill(data, ui, exerciseId, setNo, catalog = null) {
   const training = runningTraining(data);
-  const goal = goalOf(data, training, exerciseId);
+  const goal = goalOf(data, training, exerciseId, catalog);
   const saved = setsOf(training, exerciseId);
   const entry = ui && ui.entry && ui.entry.exerciseId === exerciseId ? ui.entry : null;
   const planned = entry && entry.planned ? entry.planned[setNo] ?? null : null;
@@ -104,11 +124,13 @@ export function prefill(data, ui, exerciseId, setNo, catalog = null) {
   if (source && planned) source = followRule(planned, source);
   let hint = null;
   let hintWeight = null;
+  let hintTarget = null;
   if (!source) {
-    const prev = previousTrainingFor(data, exerciseId, training ? training.startedAt : Infinity);
+    const before = training ? training.startedAt : Infinity;
+    const prev = previousTrainingFor(data, exerciseId, before);
     source = prev ? setsOf(prev, exerciseId)[0] ?? null : null;
     // Vorschlag des letzten Trainings (AD-14, geändert 2026-12-12): Satz 1 behält das Gewicht vom letzten Mal;
-    // Erhöhung bzw. Rückstufung erscheint nur als Hinweis ('up' | 'down'), Nik entscheidet selbst.
+    // Erhöhung bzw. Rückstufung erscheint nur als Hinweis ('up' | 'down', danach 'pause', 'stall', 'goal'), Nik entscheidet.
     const sg = prev && source ? suggestion(data, prev.id, exerciseId, catalog) : null;
     if (sg) {
       hint = sg.kind;
@@ -118,14 +140,29 @@ export function prefill(data, ui, exerciseId, setNo, catalog = null) {
     // schont Sehnen und Gelenke; das Gewicht bleibt, Nik entscheidet (wie bei ↑/↓).
     if (prev && training && training.startedAt - prev.startedAt >= LONG_BREAK_MS && source && numOrNull(source.weight) !== null) {
       hint = 'pause';
-      // Eine Stufe leichter als Vorschlag zum Antippen (ohne Katalog bzw. ohne kleinere Stufe: nur der Hinweis)
-      const st = exerciseSettings(data, catalog, exerciseId);
-      const down = stepWeight(st.ladder, source.weight, -1, st.step);
-      hintWeight = typeof down === 'number' && down > 0 && down < source.weight ? down : null;
+      // Eine Stufe leichter als Vorschlag zum Antippen (ohne kleinere Stufe: nur der Hinweis)
+      hintWeight = stepDown(data, catalog, exerciseId, source.weight);
+    }
+    // Stillstand (nur ohne anderen Hinweis): eine Stufe zurück und neu aufbauen.
+    const counted = prev ? countedSetsIn(data, prev, exerciseId)[0] : null;
+    const weight = numOrNull((counted ?? source)?.weight);
+    if (!hint && goal.mode === 'reps' && weight !== null && weightMode(data, catalog, exerciseId) !== 'none' && stalledWeight(data, exerciseId, before, catalog) === weight) {
+      hint = 'stall';
+      hintWeight = stallDown(data, catalog, exerciseId, weight);
+    }
+    // Ohne Gewicht bzw. Halten: höheres Ziel vorschlagen, solange das Ziel noch darunter liegt.
+    // Nach langer Pause (≥ 3 Wochen) kein höheres Ziel vorschlagen – erst wieder einsteigen.
+    const longBreak = prev && training && training.startedAt - prev.startedAt >= LONG_BREAK_MS;
+    const raise = !hint && prev && !longBreak ? goalSuggestion(data, prev.id, exerciseId, catalog) : null;
+    // nur, solange das Ziel seitdem nicht geändert wurde (sonst passt der Vorschlag nicht mehr)
+    const prevGoal = raise ? goalOf(data, prev, exerciseId, catalog) : null;
+    if (raise && prevGoal.mode === goal.mode && prevGoal.target === goal.target) {
+      hint = 'goal';
+      hintTarget = raise.target;
     }
   }
   const weight = source ? numOrNull(source.weight) : null;
-  const extra = { ...(hint ? { hint } : {}), ...(hintWeight !== null ? { hintWeight } : {}) };
+  const extra = { ...(hint ? { hint } : {}), ...(hintWeight !== null ? { hintWeight } : {}), ...(hintTarget !== null ? { hintTarget } : {}) };
   if (goal.mode === 'secs') return { weight, reps: null, secs: (source && numOrNull(source.secs)) ?? goal.target, ...extra };
   return { weight, reps: (source && numOrNull(source.reps)) ?? goal.target, secs: null, ...extra };
 }

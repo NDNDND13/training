@@ -52,10 +52,10 @@ export function stepper(action, delta, what, attr = 'delta') {
 
 // Wertfeld Gewicht (auch im Blatt „Satz ändern“): Zahl gestrichelt → Zifferntastatur, +/− nach Leiter.
 // Mit `suggest` wird der Hinweis zum Knopf, der das vorgeschlagene Gewicht übernimmt.
-export function weightField(label, weight, note, suggest = null) {
+// `wrap`: längerer Hinweis, darf zweizeilig werden (Vorschläge zum Antippen dürfen das immer).
+export function weightField(label, weight, note, suggest = null, wrap = false) {
   const value = weight === null || weight === undefined ? '–' : formatKg(weight);
-  // Lange Hinweise (Vorschlag, „nach Pause leichter“) dürfen zweizeilig werden.
-  const long = suggest !== null || Boolean(note && note.includes('Pause'));
+  const long = suggest !== null || wrap;
   const noteClass = `value-field__last${note && note.startsWith('↑') ? ' value-field__last--up' : ''}${long ? ' value-field__last--wrap' : ''}`;
   const noteHtml =
     suggest === null
@@ -70,13 +70,19 @@ export function weightField(label, weight, note, suggest = null) {
   );
 }
 
-export function amountField(values, mode, full, setNo) {
+// Mit `raise` ({ exerciseId, target }) steht darunter der Knopf „↑ Ziel …“, der das Ziel der Übung erhöht.
+export function amountField(values, mode, full, setNo, raise = null) {
   const secs = mode === 'secs';
   const value = secs ? values.secs : values.reps;
+  const raiseHtml = raise
+    ? `<button type="button" class="value-field__last value-field__last--up value-field__last--wrap value-field__suggest value-field__raise" data-action="raiseGoal" data-exercise-id="${escapeHtml(raise.exerciseId)}" data-target="${raise.target}" aria-label="Ziel auf ${raise.target} ${secs ? 'Sekunden' : 'Wiederholungen'} erhöhen">↑ Ziel ${raise.target} ${secs ? 'Sek.' : 'Wdh.'}</button>`
+    : '';
+  const valueHtml = `<span class="value-field__value"><span class="value-field__num">${value ?? '–'}</span><span class="value-field__unit">${secs ? 'Sek.' : 'Wdh.'}</span></span>`;
+  // Volle Breite: Knopf neben der Zahl (kostet keine Höhe), sonst darunter.
   return (
     `<div class="value-field${full ? ' value-field--full' : ''}">` +
     `<span class="value-field__label">Satz ${setNo} · ${secs ? (full ? 'Sekunden' : 'Sek.') : 'Wdh.'}</span>` +
-    `<span class="value-field__value"><span class="value-field__num">${value ?? '–'}</span><span class="value-field__unit">${secs ? 'Sek.' : 'Wdh.'}</span></span>` +
+    (full && raise ? `<div class="value-field__row">${valueHtml}${raiseHtml}</div>` : valueHtml + raiseHtml) +
     `${secs ? stepper('ui.adjustSecs', SECS_STEP, 'Sekunden') : stepper('ui.adjustReps', 1, 'Wiederholungen')}</div>`
   );
 }
@@ -137,17 +143,21 @@ export function render(view, { exerciseId }) {
 
   const showAdd = allDone && tiles.length < MAX_TILES;
   const count = tiles.length + (showAdd ? 1 : 0);
-  // Unter Satz 1 ein Pfeil, wenn das letzte Training eine Erhöhung bzw. Rückstufung nahelegt.
-  // Das Gewicht bleibt wie beim letzten Mal; ändert Nik es, entfällt der Hinweis.
+  // Bei Satz 1 ein Hinweis, wenn das letzte Training eine Erhöhung, Rückstufung, ein leichteres Gewicht
+  // (Pause, Stillstand) oder ein höheres Ziel nahelegt. Gewicht und Ziel bleiben; ändert Nik das Gewicht, entfällt er.
   const fresh = setNo === 1 && !allDone && !planningNo ? prefill(view.data, view.ui, exerciseId, 1, view.catalog) : null;
   const hint = fresh && fresh.hint && fresh.weight === draft.weight ? fresh.hint : null;
-  const suggest = (hint === 'up' || hint === 'down' || hint === 'pause') && typeof fresh.hintWeight === 'number' ? fresh.hintWeight : null;
-  const suggestText = hint === 'pause' ? `↓\u00a0${formatKg(suggest)}\u00a0kg nach Pause` : `${hint === 'up' ? '↑' : '↓'}\u00a0${formatKg(suggest)}\u00a0kg probieren`;
-  let note = allDone || planningNo ? '' : suggest !== null ? suggestText : hint === 'pause' ? '↓ nach Pause leichter' : lastWeightNote(view, training, exerciseId, setNo);
+  const suggest = hint && typeof fresh.hintWeight === 'number' ? fresh.hintWeight : null;
+  const kg = suggest === null ? '' : `${formatKg(suggest)}\u00a0kg`;
+  const suggestText =
+    hint === 'pause' ? `↓\u00a0${kg} nach Pause` : hint === 'stall' ? `↓\u00a0${kg} nach 3× gleich` : `${hint === 'up' ? '↑' : '↓'}\u00a0${kg} probieren`;
+  const plain = hint === 'pause' ? '↓ nach Pause leichter' : hint === 'stall' ? '3× gleich – leichter probieren?' : null;
+  let note = allDone || planningNo ? '' : suggest !== null ? suggestText : plain ?? lastWeightNote(view, training, exerciseId, setNo);
+  const raise = hint === 'goal' ? { exerciseId, target: fresh.hintTarget } : null;
   // Wahlweises Zusatzgewicht: leeres Feld heißt „ohne Gewicht“ (+ wählt die erste Stufe).
   if (wmode === 'optional' && values.weight === null && !note) note = 'ohne Gewicht';
 
-  const fields = `<div class="value-fields">${weighted ? weightField(`Satz ${fieldNo} · Gewicht`, values.weight, note, suggest) : ''}${amountField(values, goal.mode, !weighted, fieldNo)}</div>`;
+  const fields = `<div class="value-fields">${weighted ? weightField(`Satz ${fieldNo} · Gewicht`, values.weight, note, suggest, hint === 'pause' || hint === 'stall') : ''}${amountField(values, goal.mode, !weighted, fieldNo, raise)}</div>`;
   // Alle Sätze fertig: Wertfelder unsichtbar (Platz bleibt, nichts springt), stattdessen ein Hinweis.
   const valueArea = allDone
     ? `<div class="value-done"><div class="value-done__space" aria-hidden="true">${fields}</div><p class="value-done__text">Zum Ändern einen Satz antippen</p></div>`

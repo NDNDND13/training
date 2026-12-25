@@ -34,6 +34,17 @@ function extraButton(id, value, current, label) {
   return `<button type="button" class="mode-button${on ? ' mode-button--on' : ''}" data-action="setExtraWeight" data-exercise-id="${id}" data-on="${value}" aria-pressed="${on}">${on ? '✓ ' : ''}${label}</button>`;
 }
 
+// Großer Sprung in der Leiter (über 15 %, ab 2,5 kg): eine Zwischenstufe vorschlagen; nur der erste.
+function bigStepHint(ladder) {
+  const steps = [...ladder].sort((a, b) => a - b);
+  const i = steps.findIndex((a, n) => n + 1 < steps.length && a >= 2.5 && (steps[n + 1] - a) / a > 0.15);
+  if (i < 0) return '';
+  const [a, b] = [steps[i], steps[i + 1]];
+  const pct = Math.round(((b - a) / a) * 100);
+  const mid = Math.round(((a + b) / 2) * 4) / 4;
+  return `<p class="sheet__hint">Großer Sprung von ${formatKg(a)} auf ${formatKg(b)} kg (+${pct} %). Eine Zwischenstufe (z. B. ${formatKg(mid)} kg) macht das Steigern leichter – mit „+ Stufe“ hinzufügen.</p>`;
+}
+
 export function render(view, { exerciseId }) {
   const entry = findExercise(view.catalog, exerciseId);
   const back = `<button type="button" class="back-link" data-action="ui.navigate" data-route="${EXERCISES_ROUTE}">‹ Übungen</button>`;
@@ -50,7 +61,7 @@ export function render(view, { exerciseId }) {
             `<button type="button" class="ladder-step" data-action="openDialog" data-dialog="remove-step" data-exercise-id="${id}" data-weight="${w}" aria-label="${formatKg(w)} kg entfernen">${formatKg(w)} <span class="ladder-step__x">${iconCross(18)}</span></button>`
         )
         .join('')}<button type="button" class="ladder-add" data-action="ui.openKeypad" data-target="ladder" data-exercise-id="${id}">+ Stufe</button></div>` +
-      (s.ladder.length ? '' : `<p class="sheet__hint">Noch keine Stufen. Jedes eingetippte Gewicht wird zur Stufe.</p>`)
+      (s.ladder.length ? (s.step === 'kg1' ? '' : bigStepHint(s.ladder)) : `<p class="sheet__hint">Noch keine Stufen. Jedes eingetippte Gewicht wird zur Stufe.</p>`)
     : `<p class="placeholder">Diese Übung wird ohne Gewicht gemessen – keine Gewichtsleiter.</p>`;
   const note = s.note
     ? `<button type="button" class="note-field" data-action="ui.openSheet" data-sheet="note" data-exercise-id="${id}"><span class="note-field__text">${escapeHtml(s.note)}</span><span class="note-field__edit">Ändern ${iconPen(18)}</span></button>`

@@ -63,10 +63,13 @@ export function displayChip(chip) {
   return String(chip ?? '').replace(/[?\s]+$/u, '');
 }
 
+// Einträge mit `nurCoach` (Aufwärm- und Dehnübungen des Coachs) gehören nicht in Pläne und Übungslisten.
+export const inLists = (entry) => Boolean(entry) && entry.nurCoach !== true;
+
 // Katalog nach GROUPS geordnet: [{ group, entries }], Reihenfolge innerhalb der Gruppe wie im Katalog.
 export function groupCatalog(catalog) {
   const list = Array.isArray(catalog) ? catalog : [];
-  return GROUPS.map((group) => ({ group, entries: list.filter((entry) => entry && entry.grp === group) }));
+  return GROUPS.map((group) => ({ group, entries: list.filter((entry) => inLists(entry) && entry.grp === group) }));
 }
 
 export const PICKER_LIMIT = 5;
@@ -86,7 +89,7 @@ export function pickerSuggestions(data, catalog, training, limit = PICKER_LIMIT)
   const today = new Set();
   for (const id of inTraining) for (const m of musclesOf(findExercise(list, id))) today.add(m);
   const fits = list
-    .filter((e) => e && !inTraining.has(e.id))
+    .filter((e) => inLists(e) && !inTraining.has(e.id))
     .map((e, i) => ({ id: e.id, i, shared: musclesOf(e).filter((m) => today.has(m)).length }))
     .filter((x) => x.shared > 0)
     .sort((a, b) => b.shared - a.shared || a.i - b.i)

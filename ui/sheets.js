@@ -42,9 +42,10 @@ function renderPlanNameSheet(overlay) {
   );
 }
 
-// Vorschlag (AD-14): Erhöhung gelb, Rückstufung weiß (Gelb nur für Positives).
+// Vorschlag (AD-14): Erhöhung (Gewicht oder Ziel) gelb, Rückstufung weiß (Gelb nur für Positives).
 function suggestionBox(sg) {
   if (!sg) return '';
+  if (sg.kind === 'goal') return `<p class="toast__hint toast__hint--up">↑ Nächstes Mal Ziel erhöhen: ${sg.target} ${sg.mode === 'secs' ? 'Sek.' : 'Wdh.'}</p>`;
   if (sg.kind === 'up') return `<p class="toast__hint toast__hint--up">↑ Nächstes Mal Gewicht erhöhen: ${formatKg(sg.weight)} kg</p>`;
   return `<p class="toast__hint toast__hint--down">Nächstes Mal eine Stufe zurück: ${formatKg(sg.weight)} kg</p>`;
 }
