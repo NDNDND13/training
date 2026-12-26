@@ -98,10 +98,16 @@
   box-sizing: border-box;
 }
 
+/* Fester Bildschirm wie bei einer App (2026-12-26, Nik: „Screen etwas größer als der Bildschirm“):
+   kein Nachfedern beim Wischen, nie seitlich verschiebbar, kein Doppeltipp-Zoom.
+   Mit zwei Fingern vergrößern bleibt möglich (Lesen ohne Brille). */
 html {
   background: var(--surface-base);
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  overscroll-behavior: none;
+  overflow-x: clip;
+  touch-action: manipulation;
 }
 
 body {
@@ -115,6 +121,13 @@ body {
   line-height: var(--lh-body);
   font-variant-numeric: tabular-nums;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  overflow-x: clip;
+}
+
+button,
+[data-action] {
   touch-action: manipulation;
 }
 
@@ -1717,6 +1730,7 @@ button.set-tile {
 /* Verlauf: Monatskopf, Wochen-Kachel, Tageszeile */
 .month-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);

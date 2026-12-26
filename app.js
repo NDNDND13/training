@@ -831,6 +831,14 @@ async function start() {
   root.addEventListener('keydown', onKeyDown);
   window.addEventListener('hashchange', onHashChange);
   document.addEventListener('visibilitychange', onVisibilityChange);
+  // iOS lässt die Seite nach dem Schließen der Tastatur (Notiz, Planname) manchmal verschoben stehen.
+  // Passt die Seite auf den Bildschirm, wieder ganz nach oben (kein „Screen größer als der Bildschirm“).
+  document.addEventListener('focusout', (event) => {
+    if (!event.target || !event.target.matches || !event.target.matches('input, textarea')) return;
+    setTimeout(() => {
+      if (document.documentElement.scrollHeight <= window.innerHeight + 1) window.scrollTo(0, 0);
+    }, 150);
+  });
 }
 
 start();
