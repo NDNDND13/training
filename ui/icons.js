@@ -22,3 +22,7 @@ export const iconTrash = (size = 22) => line('<path d="M4 7h16M10 11v6M14 11v6M6
 export const iconArchive = (size = 24) => line('<path d="M4 14v6h16v-6"/><path d="M12 4v10M8 10l4 4 4-4"/>', size);
 export const iconSpark = (size = 24) => line('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>', size);
 export const iconCoach = (size = 26) => line('<circle cx="12" cy="5" r="2"/><path d="M5 10l7-2 7 2M12 8v6l-3 7M12 14l3 7"/>', size);
+// Coach-Steuerung (0.39.1): zurück an den Anfang, vor zum nächsten Abschnitt.
+export const iconSkipBack = (size = 34) => line('<path d="M6 5v14"/><path d="M18 6l-9 6 9 6z"/>', size);
+export const iconSkipForward = (size = 34) => line('<path d="M18 5v14"/><path d="M6 6l9 6-9 6z"/>', size);
+export const iconSpeaker = (size = 24) => line('<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>', size);

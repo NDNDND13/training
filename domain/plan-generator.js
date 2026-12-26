@@ -3,6 +3,8 @@
 // jede große Muskelgruppe ≥ 2× pro Woche, Wochenvolumen je Muskel zwischen Unter- und Obergrenze,
 // höchstens 2 Ziele mit Priorität, Zeitmodell je Einheit. Rein und deterministisch (AD-2/AD-4).
 
+import { hasWeight } from './exercises.js';
+
 export const GOALS = Object.freeze([
   { key: 'breiter', label: 'Breiter werden', p1: ['lat', 'schulter_s'], p2: ['ruecken_o', 'schulter_h'] },
   { key: 'arme', label: 'Dickere Arme (Bizeps, Trizeps)', p1: ['bizeps', 'trizeps'], p2: [] },
@@ -18,9 +20,58 @@ export const DAYS = Object.freeze([2, 3, 4, 5]);
 export const MINUTES = Object.freeze([45, 60, 75]);
 export const LOCATIONS = Object.freeze([
   { key: 'studio', label: 'Studio' },
-  { key: 'home-db', label: 'Zu Hause mit Kurzhanteln und Bank' },
-  { key: 'home-bw', label: 'Zu Hause ohne Geräte' },
+  { key: 'home', label: 'Zu Hause' },
 ]);
+
+// Ausstattung zu Hause (0.39.0): nur Geräte, für die es im Katalog mindestens eine Übung gibt
+// (siehe availableEquipment). Körpergewicht und eine Matte gehen immer. label = Auswahl,
+// name = im Satz („Für Ihre Ausstattung: …“), dat = nach „Mit …“ (Hinweise).
+// implies: eine verstellbare Bank lässt sich auch flach stellen.
+export const EQUIPMENT = Object.freeze([
+  Object.freeze({ key: 'kurzhanteln', label: 'Kurzhanteln', name: 'Kurzhanteln', dat: 'Kurzhanteln', implies: [] }),
+  Object.freeze({ key: 'flachbank', label: 'Flache Hantelbank', name: 'flache Hantelbank', dat: 'einer flachen Hantelbank', implies: [] }),
+  Object.freeze({ key: 'schraegbank', label: 'Verstellbare Hantelbank (Lehne schräg und aufrecht)', name: 'verstellbare Hantelbank', dat: 'einer verstellbaren Hantelbank', implies: ['flachbank'] }),
+  Object.freeze({ key: 'langhantel', label: 'Langhantel mit Ständer für Kniebeugen', name: 'Langhantel mit Ständer', dat: 'einer Langhantel mit Ständer', implies: [] }),
+  // 0.41.0: Heimgeräte mit eigenen Katalog-Übungen
+  Object.freeze({ key: 'klimmzugstange', label: 'Klimmzugstange (z. B. im Türrahmen)', name: 'Klimmzugstange', dat: 'einer Klimmzugstange', implies: [] }),
+  Object.freeze({ key: 'band', label: 'Widerstandsband mit Tür-Anker', name: 'Widerstandsband mit Tür-Anker', dat: 'einem Widerstandsband mit Tür-Anker', implies: [] }),
+  Object.freeze({ key: 'kettlebell', label: 'Kettlebell', name: 'Kettlebell', dat: 'einer Kettlebell', implies: [] }),
+]);
+const EQUIPMENT_KEYS = EQUIPMENT.map((e) => e.key);
+
+// Gewählte Ausstattung: nur bekannte Geräte, jedes einmal, in fester Reihenfolge.
+export function normalizeEquipment(list) {
+  const set = new Set(Array.isArray(list) ? list : []);
+  return EQUIPMENT_KEYS.filter((k) => set.has(k));
+}
+
+// Frühere Orte (bis 0.38): „zu Hause mit Kurzhanteln und Bank“ erlaubte alle Kurzhantel-Übungen
+// (auch Schrägbank und Schulterdrücken mit Lehne), „ohne Geräte“ nur Körpergewicht.
+export const LEGACY_LOCATIONS = Object.freeze({
+  'home-db': Object.freeze(['kurzhanteln', 'flachbank', 'schraegbank']),
+  'home-bw': Object.freeze([]),
+});
+
+// Ort und Ausstattung aus einer Eingabe (auch alte Werte); unbekannter Ort = Studio.
+export function resolveLocation(location, equipment) {
+  if (Object.hasOwn(LEGACY_LOCATIONS, location)) return { location: 'home', equipment: [...LEGACY_LOCATIONS[location]] };
+  return { location: location === 'home' ? 'home' : 'studio', equipment: normalizeEquipment(equipment) };
+}
+
+// Geräte samt allem, was sie mit abdecken (verstellbare Bank = auch flache Bank).
+export function effectiveEquipment(equipment) {
+  const set = new Set(equipment);
+  for (const e of EQUIPMENT) if (set.has(e.key)) for (const k of e.implies) set.add(k);
+  return set;
+}
+
+// Passt die Übung zur Ausstattung? Studio-Geräte ('studio') nie zu Hause.
+export function fitsEquipment(id, equipment) {
+  const ex = EXERCISES[id];
+  if (!ex) return false;
+  return fitsHave(ex, effectiveEquipment(equipment));
+}
+const fitsHave = (ex, have) => ex.needs.every((k) => have.has(k));
 
 export const MUSCLES = Object.freeze({
   brust: 'Brust',
@@ -75,85 +126,110 @@ export function limits(m, days) {
 }
 
 // Übungen: t = Typ (C Grundübung, I Isolation, K Core), h = Hauptmuskeln, n = Nebenmuskeln,
-// target = Wdh.-Ziel bzw. Sekunden (mode 'secs').
-const X = (t, h, n, target, mode = 'reps') => Object.freeze({ t, h, n, target, mode });
+// target = Wdh.-Ziel bzw. Sekunden (mode 'secs'), needs = nötige Ausstattung (EQUIPMENT-Schlüssel;
+// [] = nur Körpergewicht und Matte; ['studio'] = Maschine, Kabelzug oder Studio-Bank, nie zu Hause).
+// Die Ausstattung folgt dem Katalog (chip „Kurzhantel, Bank“ usw.): Rudern und Trizeps-Überkopf mit
+// Bank, Schulterdrücken mit aufrechter Lehne, Schrägbankdrücken mit schräger Lehne.
+// homeOnly (H, 0.41.0): Heim-Übungen ohne Bank, mit Klimmzugstange, Band oder Kettlebell. Das Studio schlägt
+// sie nicht vor – dort gibt es Maschinen und Kabel –, damit Studio-Pläne gleich bleiben.
+const BW = Object.freeze([]);
+const STUDIO = Object.freeze(['studio']);
+const X = (t, h, n, target, needs, mode = 'reps') => Object.freeze({ t, h, n, target, needs: Object.freeze([...needs]), mode });
+const H = (t, h, n, target, needs) => Object.freeze({ ...X(t, h, n, target, needs), homeOnly: true });
 export const EXERCISES = Object.freeze({
-  S10: X('C', ['brust'], ['trizeps', 'schulter_v'], 10),
-  S13: X('C', ['brust'], ['trizeps', 'schulter_v'], 10),
-  schraegbank: X('C', ['brust'], ['trizeps', 'schulter_v'], 10),
-  bankdruecken: X('C', ['brust'], ['trizeps', 'schulter_v'], 10),
-  liegestuetz: X('C', ['brust'], ['trizeps', 'schulter_v'], 12),
-  'kabel-fly': X('I', ['brust'], [], 12),
-  S12: X('I', ['brust'], [], 12),
-  S30: X('C', ['lat'], ['bizeps', 'ruecken_o'], 10),
-  S33: X('C', ['lat'], ['bizeps', 'ruecken_o'], 10),
-  'kabel-latzug': X('C', ['lat'], ['bizeps', 'ruecken_o'], 10),
-  pullover: X('I', ['lat'], ['brust'], 12),
-  S31: X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10),
-  S34: X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10),
-  'kabel-rudern': X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10),
-  'kabel-rudern-stehend': X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10),
-  'rudern-einarmig': X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10),
-  S22: X('I', ['schulter_h'], ['ruecken_o'], 12),
-  S21: X('I', ['schulter_s'], [], 12),
-  seitheben: X('I', ['schulter_s'], [], 15),
-  S20: X('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10),
-  S23: X('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10),
-  schulterdruecken: X('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10),
-  'kabel-curl': X('I', ['bizeps'], [], 12),
-  S40: X('I', ['bizeps'], [], 12),
-  'scott-curl': X('I', ['bizeps'], [], 12),
-  bizepscurl: X('I', ['bizeps'], [], 12),
-  'kabel-trizeps': X('I', ['trizeps'], [], 12),
-  'trizeps-ueberkopf': X('I', ['trizeps'], [], 12),
-  S45: X('I', ['trizeps'], [], 12),
-  S42: X('I', ['trizeps'], [], 12),
-  S70: X('C', ['quads'], ['gluteus'], 10),
-  goblet: X('C', ['quads'], ['gluteus'], 10),
-  ausfallschritt: X('C', ['quads', 'gluteus'], [], 10),
-  kniebeuge: X('C', ['quads'], ['gluteus'], 15),
-  S71: X('I', ['quads'], [], 12),
-  rdl: X('C', ['hams', 'gluteus'], ['unt_ruecken'], 10),
-  S72: X('I', ['hams'], [], 12),
-  S73: X('I', ['hams'], [], 12),
-  S76: X('I', ['gluteus'], [], 12),
-  hueftheben: X('I', ['gluteus'], ['hams'], 15),
-  S75: X('I', [], ['gluteus'], 12),
-  S52: X('K', ['unt_ruecken'], [], 12),
-  hyper: X('K', ['unt_ruecken'], ['gluteus', 'hams'], 12),
-  'bird-dog': X('K', ['unt_ruecken'], ['rumpf'], 10),
-  superman: X('K', ['unt_ruecken'], [], 12),
-  S51: X('K', ['bauch'], [], 12),
-  S50: X('K', ['bauch'], [], 12),
-  'beinheben-hang': X('K', ['bauch'], [], 10),
-  'reverse-crunch': X('K', ['bauch'], [], 12),
-  crunch: X('K', ['bauch'], [], 15),
-  plank: X('K', ['rumpf'], [], 45, 'secs'),
-  seitstuetz: X('K', ['rumpf'], [], 30, 'secs'),
-  'hollow-hold': X('K', ['rumpf'], [], 30, 'secs'),
-  S55: X('K', ['rumpf'], [], 12),
-  'dead-bug': X('K', ['rumpf'], [], 10),
-  S57: X('I', ['waden'], [], 15),
-  S74: X('I', [], [], 12),
+  S10: X('C', ['brust'], ['trizeps', 'schulter_v'], 10, STUDIO),
+  S13: X('C', ['brust'], ['trizeps', 'schulter_v'], 10, STUDIO),
+  schraegbank: X('C', ['brust'], ['trizeps', 'schulter_v'], 10, ['kurzhanteln', 'schraegbank']),
+  bankdruecken: X('C', ['brust'], ['trizeps', 'schulter_v'], 10, ['kurzhanteln', 'flachbank']),
+  liegestuetz: X('C', ['brust'], ['trizeps', 'schulter_v'], 12, BW),
+  'kabel-fly': X('I', ['brust'], [], 12, STUDIO),
+  S12: X('I', ['brust'], [], 12, STUDIO),
+  S30: X('C', ['lat'], ['bizeps', 'ruecken_o'], 10, STUDIO),
+  S33: X('C', ['lat'], ['bizeps', 'ruecken_o'], 10, STUDIO),
+  'kabel-latzug': X('C', ['lat'], ['bizeps', 'ruecken_o'], 10, STUDIO),
+  pullover: X('I', ['lat'], ['brust'], 12, ['kurzhanteln', 'flachbank']),
+  S31: X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, STUDIO),
+  S34: X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, STUDIO),
+  'kabel-rudern': X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, STUDIO),
+  'kabel-rudern-stehend': X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, STUDIO),
+  'rudern-einarmig': X('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, ['kurzhanteln', 'flachbank']),
+  S22: X('I', ['schulter_h'], ['ruecken_o'], 12, STUDIO),
+  S21: X('I', ['schulter_s'], [], 12, STUDIO),
+  seitheben: X('I', ['schulter_s'], [], 15, ['kurzhanteln']),
+  S20: X('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10, STUDIO),
+  S23: X('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10, STUDIO),
+  schulterdruecken: X('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10, ['kurzhanteln', 'schraegbank']),
+  'kabel-curl': X('I', ['bizeps'], [], 12, STUDIO),
+  S40: X('I', ['bizeps'], [], 12, STUDIO),
+  'scott-curl': X('I', ['bizeps'], [], 12, STUDIO),
+  bizepscurl: X('I', ['bizeps'], [], 12, ['kurzhanteln']),
+  'kabel-trizeps': X('I', ['trizeps'], [], 12, STUDIO),
+  'trizeps-ueberkopf': X('I', ['trizeps'], [], 12, ['kurzhanteln', 'flachbank']),
+  S45: X('I', ['trizeps'], [], 12, STUDIO),
+  S42: X('I', ['trizeps'], [], 12, STUDIO),
+  S70: X('C', ['quads'], ['gluteus'], 10, STUDIO),
+  goblet: X('C', ['quads'], ['gluteus'], 10, ['kurzhanteln']),
+  ausfallschritt: X('C', ['quads', 'gluteus'], [], 10, BW),
+  kniebeuge: X('C', ['quads'], ['gluteus'], 15, BW),
+  'langhantel-kniebeuge': X('C', ['quads'], ['gluteus'], 10, ['langhantel']),
+  S71: X('I', ['quads'], [], 12, STUDIO),
+  rdl: X('C', ['hams', 'gluteus'], ['unt_ruecken'], 10, ['kurzhanteln']),
+  S72: X('I', ['hams'], [], 12, STUDIO),
+  S73: X('I', ['hams'], [], 12, STUDIO),
+  S76: X('I', ['gluteus'], [], 12, STUDIO),
+  hueftheben: X('I', ['gluteus'], ['hams'], 15, BW),
+  S75: X('I', [], ['gluteus'], 12, STUDIO),
+  S52: X('K', ['unt_ruecken'], [], 12, STUDIO),
+  hyper: X('K', ['unt_ruecken'], ['gluteus', 'hams'], 12, STUDIO),
+  'bird-dog': X('K', ['unt_ruecken'], ['rumpf'], 10, BW),
+  superman: X('K', ['unt_ruecken'], [], 12, BW),
+  S51: X('K', ['bauch'], [], 12, STUDIO),
+  S50: X('K', ['bauch'], [], 12, STUDIO),
+  'beinheben-hang': X('K', ['bauch'], [], 10, STUDIO),
+  'reverse-crunch': X('K', ['bauch'], [], 12, BW),
+  crunch: X('K', ['bauch'], [], 15, BW),
+  plank: X('K', ['rumpf'], [], 45, BW, 'secs'),
+  seitstuetz: X('K', ['rumpf'], [], 30, BW, 'secs'),
+  'hollow-hold': X('K', ['rumpf'], [], 30, BW, 'secs'),
+  S55: X('K', ['rumpf'], [], 12, STUDIO),
+  'dead-bug': X('K', ['rumpf'], [], 10, BW),
+  S57: X('I', ['waden'], [], 15, STUDIO),
+  S74: X('I', [], [], 12, STUDIO),
+  // Heim-Übungen (0.41.0)
+  'kh-rudern-vorgebeugt': H('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, ['kurzhanteln']),
+  'schulterdruecken-stehend': H('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10, ['kurzhanteln']),
+  bodendruecken: H('C', ['brust'], ['trizeps', 'schulter_v'], 10, ['kurzhanteln']),
+  'trizeps-ueberkopf-kniend': H('I', ['trizeps'], [], 12, ['kurzhanteln']),
+  'reverse-flys-vorgebeugt': H('I', ['schulter_h'], ['ruecken_o'], 12, ['kurzhanteln']),
+  'wadenheben-stehend': H('I', ['waden'], [], 15, ['kurzhanteln']),
+  klimmzug: H('C', ['lat'], ['bizeps', 'ruecken_o'], 6, ['klimmzugstange']),
+  'knieheben-haengend': H('K', ['bauch'], [], 10, ['klimmzugstange']),
+  'band-rudern': H('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 12, ['band']),
+  'band-face-pull': H('I', ['schulter_h'], ['ruecken_o'], 15, ['band']),
+  'band-latzug': H('C', ['lat'], ['bizeps', 'ruecken_o'], 12, ['band']),
+  'kettlebell-swing': H('C', ['gluteus', 'hams'], ['unt_ruecken'], 15, ['kettlebell']),
+  'kettlebell-kreuzheben': H('C', ['gluteus', 'hams'], ['quads', 'unt_ruecken'], 10, ['kettlebell']),
 });
 
 // Kandidaten je Muskel in bevorzugter Reihenfolge (Maschinen und Kabel zuerst, gedehnte Position bevorzugt).
+// Heim-Übungen (0.41.0) stehen hinter den bisherigen Übungen mit Bank, aber vor reinen Körpergewicht-Übungen;
+// für die hintere Schulter kommen die direkten Übungen vor dem einarmigen Rudern.
 export const CANDIDATES = Object.freeze({
-  brust: ['S10', 'schraegbank', 'kabel-fly', 'S12', 'bankdruecken', 'liegestuetz'],
-  lat: ['S30', 'kabel-latzug', 'pullover'],
-  ruecken_o: ['S31', 'kabel-rudern', 'kabel-rudern-stehend', 'rudern-einarmig'],
-  schulter_h: ['S22', 'rudern-einarmig'],
+  brust: ['S10', 'schraegbank', 'kabel-fly', 'S12', 'bankdruecken', 'bodendruecken', 'liegestuetz'],
+  lat: ['S30', 'kabel-latzug', 'klimmzug', 'band-latzug', 'pullover'],
+  ruecken_o: ['S31', 'kabel-rudern', 'kabel-rudern-stehend', 'rudern-einarmig', 'kh-rudern-vorgebeugt', 'band-rudern'],
+  schulter_h: ['S22', 'reverse-flys-vorgebeugt', 'band-face-pull', 'rudern-einarmig'],
   schulter_s: ['S21', 'seitheben'],
-  schulter_v: ['S20', 'schulterdruecken'],
+  schulter_v: ['S20', 'schulterdruecken', 'schulterdruecken-stehend'],
   bizeps: ['kabel-curl', 'S40', 'scott-curl', 'bizepscurl'],
-  trizeps: ['kabel-trizeps', 'trizeps-ueberkopf', 'S45', 'S42'],
-  quads: ['S70', 'S71', 'goblet', 'ausfallschritt', 'kniebeuge'],
-  hams: ['S72', 'rdl', 'S73'],
-  gluteus: ['S76', 'hueftheben', 'S75'],
+  trizeps: ['kabel-trizeps', 'trizeps-ueberkopf', 'S45', 'S42', 'trizeps-ueberkopf-kniend'],
+  quads: ['S70', 'S71', 'goblet', 'langhantel-kniebeuge', 'ausfallschritt', 'kniebeuge'],
+  hams: ['S72', 'rdl', 'S73', 'kettlebell-kreuzheben', 'kettlebell-swing'],
+  gluteus: ['S76', 'hueftheben', 'S75', 'kettlebell-swing', 'kettlebell-kreuzheben'],
   unt_ruecken: ['S52', 'hyper', 'bird-dog', 'superman'],
-  bauch: ['S51', 'beinheben-hang', 'reverse-crunch', 'crunch'],
+  bauch: ['S51', 'beinheben-hang', 'knieheben-haengend', 'reverse-crunch', 'crunch'],
   rumpf: ['plank', 'seitstuetz', 'S55', 'dead-bug', 'hollow-hold'],
-  waden: ['S57'],
+  waden: ['S57', 'wadenheben-stehend'],
 });
 
 // Gleichwertige Geräte: höchstens eines je Plan.
@@ -167,6 +243,16 @@ const EQUIV = [
   ['S21', 'seitheben'],
   ['S12', 'kabel-fly'],
   ['S42', 'S45'],
+  ['goblet', 'langhantel-kniebeuge'],
+  // Heim-Übungen (0.41.0): dieselbe Bewegung mit anderem Gerät oder ohne Bank
+  ['bankdruecken', 'bodendruecken'],
+  ['schulterdruecken', 'schulterdruecken-stehend'],
+  ['trizeps-ueberkopf', 'trizeps-ueberkopf-kniend'],
+  ['rudern-einarmig', 'kh-rudern-vorgebeugt', 'band-rudern'],
+  ['S22', 'reverse-flys-vorgebeugt', 'band-face-pull'],
+  ['klimmzug', 'band-latzug'],
+  ['rdl', 'kettlebell-kreuzheben'],
+  ['S57', 'wadenheben-stehend'],
 ];
 const equivalent = (a, b) => a === b || EQUIV.some((g) => g.includes(a) && g.includes(b));
 
@@ -182,14 +268,17 @@ const TEMPLATES = {
   L_B: T('L_B', 'Unterkörper B', 'lower', [['rdl', 3], ['goblet', 3], ['S72', 3], ['S75', 2], ['S52', 2], ['plank', 2], ['beinheben-hang', 2]]),
   PUSH: T('PUSH', 'Drücken', 'push', [['S10', 3], ['S20', 3], ['kabel-fly', 3], ['S21', 3], ['S45', 3], ['S55', 2]]),
   PULL: T('PULL', 'Ziehen', 'pull', [['S30', 3], ['S31', 3], ['S22', 3], ['kabel-curl', 3], ['scott-curl', 2], ['S52', 2]]),
-  // Ganzkörper D/E nur ohne Geräte: dort gibt es für den Oberkörper nur Liegestütze, ein Oberkörper- oder Zieh-Tag bliebe fast leer.
+  // Ganzkörper D/E nur zu Hause mit wenigen Oberkörper-Übungen (ohne Geräte nur Liegestütze): ein Oberkörper- oder Zieh-Tag bliebe fast leer.
   FB_D: T('FB_D', 'Ganzkörper D', 'full', [['S70', 3], ['S10', 3], ['S31', 3], ['S76', 3], ['S22', 2], ['kabel-trizeps', 2], ['S55', 2]]),
   FB_E: T('FB_E', 'Ganzkörper E', 'full', [['rdl', 3], ['schraegbank', 3], ['S30', 3], ['S71', 3], ['S21', 2], ['kabel-curl', 2], ['crunch', 2]]),
 };
 const SPLITS = { 2: ['FB_A', 'FB_B'], 3: ['FB_A', 'FB_B', 'FB_C'], 4: ['U_A', 'L_A', 'U_B', 'L_B'], 5: ['U_A', 'L_A', 'PUSH', 'PULL', 'L_B'] };
-const SPLITS_BODYWEIGHT = { 2: SPLITS[2], 3: SPLITS[3], 4: ['FB_A', 'FB_B', 'FB_C', 'FB_D'], 5: ['FB_A', 'FB_B', 'FB_C', 'FB_D', 'FB_E'] };
+const SPLITS_FULL = { 2: SPLITS[2], 3: SPLITS[3], 4: ['FB_A', 'FB_B', 'FB_C', 'FB_D'], 5: ['FB_A', 'FB_B', 'FB_C', 'FB_D', 'FB_E'] };
+const MIN_ITEMS = 4;
 const SPLIT_NAMES = { 2: 'Ganzkörper', 3: 'Ganzkörper', 4: 'Oberkörper/Unterkörper', 5: 'Oberkörper/Unterkörper mit Drücken und Ziehen' };
-const FILL = ['kabel-fly', 'S22', 'S57', 'S74'];
+const FILL = ['kabel-fly', 'S22', 'S57', 'S74', 'reverse-flys-vorgebeugt', 'band-face-pull', 'wadenheben-stehend'];
+// Kleine Zusatz-Übungen, die bei Zeitmangel zuerst wegfallen (Waden, Adduktoren).
+const LOW = ['S57', 'S74', 'wadenheben-stehend'];
 
 // Welche Muskeln an welchem Tagestyp trainiert werden können.
 function dayFits(kind, m) {
@@ -209,16 +298,38 @@ export function sessionMinutes(items) {
   return 6 + 2 + items.reduce((sum, it) => sum + 1 + it.sets * MIN_PER_SET[EXERCISES[it.id].t], 0);
 }
 
-function allowedFor(location, catalog) {
-  const grp = new Map((catalog || []).map((e) => [e.id, e.grp]));
+// Übung des Generators, die im Katalog steht (ohne Katalog: alle).
+function inCatalogFor(catalog) {
+  const ids = new Set((catalog || []).map((e) => e.id));
+  return (id) => Boolean(EXERCISES[id]) && (!ids.size || ids.has(id));
+}
+
+// Erlaubte Übungen: im Katalog vorhanden; im Studio ohne Heim-Übungen (homeOnly);
+// zu Hause nur, was die Ausstattung hergibt (needs ⊆ Ausstattung).
+function allowedFor(location, equipment, catalog) {
+  const inCatalog = inCatalogFor(catalog);
+  const have = effectiveEquipment(equipment); // einmal berechnen, nicht je Übung
   return (id) => {
-    if (!EXERCISES[id] || (grp.size && !grp.has(id))) return false;
-    if (location === 'studio') return true;
-    const g = grp.get(id);
-    if (location === 'home-db') return g === 'Körpergewicht' || g === 'Kurzhantel';
-    return g === 'Körpergewicht';
+    if (!inCatalog(id)) return false;
+    return location === 'studio' ? !EXERCISES[id].homeOnly : fitsHave(EXERCISES[id], have);
   };
 }
+
+// Geräte, für die es im Katalog mindestens eine Übung des Generators gibt (für die Auswahl im Assistenten).
+export function availableEquipment(catalog) {
+  const ids = new Set((catalog || []).map((e) => e.id));
+  const used = new Set();
+  for (const [id, ex] of Object.entries(EXERCISES)) {
+    if (ids.size && !ids.has(id)) continue;
+    if (!ex.needs.includes('studio')) for (const k of ex.needs) used.add(k);
+  }
+  return EQUIPMENT.filter((e) => used.has(e.key));
+}
+
+// Oberkörper-Übungen (ohne Beine und Rumpf); sind es zu wenige, trainiert jeder Tag den ganzen Körper.
+const UPPER_MIN = 6;
+const isUpper = (id) => EXERCISES[id].h.some((m) => !LOWER.includes(m) && !CORE_KEYS.includes(m));
+const PULL_KEYS = ['lat', 'ruecken_o'];
 
 const keyOf = (id) => {
   const ex = EXERCISES[id];
@@ -278,6 +389,10 @@ function candidatesFor(m, plan, allowed) {
   return out;
 }
 const pickFor = (m, plan, allowed) => candidatesFor(m, plan, allowed)[0] ?? null;
+// Ersatz für einen Platz der Vorlage: Übung für denselben Muskel, sonst für den verwandten Zug-Muskel
+// (z. B. zu Hause mit Kurzhanteln ohne Bank: kein Latzug, dafür Rudern vorgebeugt; Latissimus arbeitet mit).
+const RELATED = Object.freeze({ lat: 'ruecken_o', ruecken_o: 'lat' });
+const substituteFor = (m, plan, allowed) => pickFor(m, plan, allowed) ?? (RELATED[m] ? pickFor(RELATED[m], plan, allowed) : null);
 
 // Ziele gelten in der App je Übung für alle Pläne (AD-3): eine Satzzahl je Übung.
 // Erst das Maximum über die Pläne (1–5), dann jede Einheit auf die Zeit kürzen (fitPlan ändert Sätze überall).
@@ -296,20 +411,32 @@ function sanitizeDays(value) {
   return Math.min(DAYS[DAYS.length - 1], Math.max(DAYS[0], n));
 }
 
-// Hauptfunktion. input = { goals: [key…], days, minutes, location }.
-// Ergebnis: { plans: [{ key, name, items: [{ id, sets, target, mode }], minutes }], goals, weekly, targets, p1, chosen, notes, splitName }.
+// Hauptfunktion. input = { goals: [key…], days, minutes, location: 'studio' | 'home', equipment: [EQUIPMENT-Schlüssel…] }
+// (alte Orte 'home-db'/'home-bw' werden umgedeutet, siehe LEGACY_LOCATIONS).
+// Ergebnis: { plans: [{ key, name, items: [{ id, sets, target, mode }], minutes }], goals, weekly, targets, p1, chosen,
+// location, equipment, missing, noHome, notes, splitName }.
 export function generatePlans(input, catalog) {
   const days = sanitizeDays(input && input.days);
   const minutes = MINUTES.includes(Number(input && input.minutes)) ? Number(input.minutes) : 60;
-  const location = LOCATIONS.some((l) => l.key === (input && input.location)) ? input.location : 'studio';
+  const resolved = resolveLocation(input && input.location, input && input.equipment);
+  const { location } = resolved;
+  // Nur Geräte, die der Assistent auch anbietet (sonst stünden unsichtbare, nicht abwählbare Geräte im Text).
+  const offered = new Set(availableEquipment(catalog).map((e) => e.key));
+  const equipment = resolved.equipment.filter((k) => offered.has(k));
+  const home = location === 'home';
   const goalKeys = Array.isArray(input && input.goals) ? input.goals : [];
   const { valid: validGoals, chosen, p1, p2, strength } = priorities(goalKeys, days);
-  const allowed = allowedFor(location, catalog);
-  const groupOf = new Map((catalog || []).map((e) => [e.id, e.grp]));
-  const bodyweight = (id) => groupOf.get(id) === 'Körpergewicht';
+  const allowed = allowedFor(location, equipment, catalog);
+  const pool = Object.keys(EXERCISES).filter(allowed);
+  const directKey = (id, k) => EXERCISES[id].h.some((m) => volumeKey(m) === k);
+  const entryOf = new Map((catalog || []).map((e) => [e.id, e]));
+  const nameOfEx = new Map((catalog || []).map((e) => [e.id, e.nm]));
+  // Ohne Gewicht in kg (Körpergewicht, Klimmzugstange, Band): das Wdh.-Ziel bleibt auch beim Ziel „Kraft“.
+  const bodyweight = (id) => entryOf.has(id) && !hasWeight(entryOf.get(id));
   const notes = [];
-  // Ziehen ≥ Drücken gilt, außer bei Ziel „Mehr Brust“; ohne Geräte gibt es keine Zugübungen.
-  const enforcePushPull = location !== 'home-bw' && !chosen.some((g) => g.key === 'brust');
+  // Ziehen ≥ Drücken gilt, außer bei Ziel „Mehr Brust“ und wenn die Ausstattung keine Zugübung hergibt.
+  const hasPull = pool.some((id) => PULL_KEYS.some((k) => directKey(id, k)));
+  const enforcePushPull = hasPull && !chosen.some((g) => g.key === 'brust');
 
   // Zielvolumen je Muskel
   const targets = {};
@@ -319,323 +446,348 @@ export function generatePlans(input, catalog) {
     targets[m] = p1.has(m) ? l.prio : p2.has(m) ? Math.min(l.max, l.base + 2) : l.base;
   }
 
-  // 1. Vorlagen übernehmen, Ort beachten (Ersatz aus derselben Muskelgruppe, sonst Platz streichen)
-  const bodyweightOnly = location === 'home-bw';
-  const split = bodyweightOnly ? SPLITS_BODYWEIGHT[days] : SPLITS[days];
-  const plans = split.map((k) => {
-    const t = TEMPLATES[k];
-    const plan = { key: t.key, name: t.name, kind: t.kind, items: [] };
-    for (const [id, sets] of t.items) {
-      const use = allowed(id) && !plan.items.some((it) => equivalent(it.id, id)) ? id : pickFor(keyOf(id), plan, allowed);
-      if (use) plan.items.push({ id: use, sets });
-    }
-    return plan;
-  });
+  const budget = minutes + 2; // kleine Toleranz; das Zeitmodell rechnet schon mit Puffer
 
-  // 2. Dauer: 45 min → letzte Isolation ohne Priorität streichen; 75 min → auffüllen
-  for (const plan of plans) {
-    if (minutes === 45) {
-      for (let i = plan.items.length - 1; i >= 0; i--) {
-        const ex = EXERCISES[plan.items[i].id];
-        if (ex.t === 'I' && !ex.h.some((m) => p1.has(volumeKey(m)))) {
-          plan.items.splice(i, 1);
-          break;
+  // Schritte 1–8 für eine Folge von Vorlagen; Ergebnis: Pläne mit { key, name, kind, items }.
+  const build = (split) => {
+    // 1. Vorlagen übernehmen, Ort beachten (Ersatz aus derselben Muskelgruppe, sonst Platz streichen)
+    const plans = split.map((k) => {
+      const t = TEMPLATES[k];
+      const plan = { key: t.key, name: t.name, kind: t.kind, items: [] };
+      for (const [id, sets] of t.items) {
+        const use = allowed(id) && !plan.items.some((it) => equivalent(it.id, id)) ? id : substituteFor(keyOf(id), plan, allowed);
+        if (use) plan.items.push({ id: use, sets });
+      }
+      return plan;
+    });
+
+    // 2. Dauer: 45 min → letzte Isolation ohne Priorität streichen; 75 min → auffüllen
+    for (const plan of plans) {
+      if (minutes === 45) {
+        for (let i = plan.items.length - 1; i >= 0; i--) {
+          const ex = EXERCISES[plan.items[i].id];
+          if (ex.t === 'I' && !ex.h.some((m) => p1.has(volumeKey(m)))) {
+            plan.items.splice(i, 1);
+            break;
+          }
+        }
+      } else if (minutes === 75) {
+        for (const id of FILL) {
+          if (plan.items.length >= 9) break;
+          if (!allowed(id) || !dayFits(plan.kind, keyOf(id)) || plan.items.some((it) => equivalent(it.id, id))) continue;
+          plan.items.push({ id, sets: 2 });
         }
       }
-    } else if (minutes === 75) {
-      for (const id of FILL) {
-        if (plan.items.length >= 9) break;
-        if (!allowed(id) || !dayFits(plan.kind, keyOf(id)) || plan.items.some((it) => equivalent(it.id, id))) continue;
-        plan.items.push({ id, sets: 2 });
+    }
+
+    const type = (it) => EXERCISES[it.id].t;
+    const isPrio = (it) => EXERCISES[it.id].h.some((m) => p1.has(volumeKey(m)));
+    const cost = (id, sets) => 1 + sets * MIN_PER_SET[EXERCISES[id].t];
+    const last = (plan, pred) => [...plan.items].reverse().find(pred);
+    const byMinutes = () => [...plans].sort((a, b) => sessionMinutes(a.items) - sessionMinutes(b.items));
+
+    // 3. Priorität: Isolation (und Core) der Prioritätsmuskeln mehr Sätze
+    for (const m of p1) {
+      const keys = m === 'core' ? ['bauch', 'rumpf'] : [m];
+      for (const plan of plans) {
+        for (const it of plan.items) {
+          const ex = EXERCISES[it.id];
+          if (ex.t !== 'C' && ex.h.some((h) => keys.includes(h))) it.sets = Math.max(it.sets, ex.t === 'K' ? 3 : 4);
+        }
       }
     }
-  }
 
-  const type = (it) => EXERCISES[it.id].t;
-  const isPrio = (it) => EXERCISES[it.id].h.some((m) => p1.has(volumeKey(m)));
-  const budget = minutes + 2; // kleine Toleranz; das Zeitmodell rechnet schon mit Puffer
-  const cost = (id, sets) => 1 + sets * MIN_PER_SET[EXERCISES[id].t];
-  const last = (plan, pred) => [...plan.items].reverse().find(pred);
-  const byMinutes = () => [...plans].sort((a, b) => sessionMinutes(a.items) - sessionMinutes(b.items));
+    // 4. Zeit einhalten: Schritte in fester Reihenfolge; remove: Übung streichen, sonst einen Satz weniger.
+    // Eine Übung mit 1 Satz wird gestrichen statt auf 0 Sätze gekürzt.
+    const keepsMinimum = (it) => {
+      const m = volumeKey(keyOf(it.id));
+      return weeklyVolume(plans)[m] - it.sets >= limits(m, days).min;
+    };
+    const coreItems = (plan, pred = () => true) => plan.items.filter((it) => type(it) === 'K' && pred(it));
+    const sameMuscleTwice = (plan, it) => plan.items.filter((x) => EXERCISES[x.id].h[0] === EXERCISES[it.id].h[0]).length > 1;
+    const TIME_STEPS = [
+      { find: (plan) => plan.items.find((it) => type(it) === 'I' && !isPrio(it) && it.sets > 2), remove: false },
+      { find: (plan) => last(plan, (it) => LOW.includes(it.id) && !isPrio(it)), remove: true },
+      { find: (plan) => last(plan, (it) => type(it) === 'K' && !isPrio(it) && it.sets > 2), remove: false },
+      { find: (plan) => (coreItems(plan, (it) => !isPrio(it)).length > 1 ? coreItems(plan, (it) => !isPrio(it)).pop() : null), remove: true },
+      { find: (plan) => plan.items.find((it) => type(it) === 'C' && !isPrio(it) && it.sets > 2), remove: false },
+      { find: (plan) => plan.items.find((it) => it.extra), remove: true },
+      { find: (plan) => plan.items.find((it) => type(it) !== 'C' && isPrio(it) && it.sets > 3), remove: false },
+      { find: (plan) => last(plan, (it) => type(it) === 'I' && !isPrio(it) && keepsMinimum(it)), remove: true },
+      { find: (plan) => last(plan, (it) => type(it) === 'I' && !isPrio(it)), remove: true },
+      { find: (plan) => plan.items.find((it) => type(it) === 'C' && isPrio(it) && it.sets > 2), remove: false },
+      { find: (plan) => plan.items.find((it) => type(it) !== 'C' && isPrio(it) && it.sets > 2), remove: false },
+      { find: (plan) => (coreItems(plan).length > 1 ? coreItems(plan).pop() : null), remove: true },
+      { find: (plan) => last(plan, (it) => type(it) === 'I' && sameMuscleTwice(plan, it)), remove: true },
+      // Rückfall, damit jede Einheit sicher in die Zeit passt
+      { find: (plan) => [...plan.items].sort((a, b) => Number(isPrio(a)) - Number(isPrio(b)) || b.sets - a.sets).find((it) => it.sets > 1), remove: false },
+      { find: (plan) => (plan.items.length > 1 ? plan.items[plan.items.length - 1] : null), remove: true },
+    ];
+    const localDec = (it) => { it.sets -= 1; };
+    const fitTime = (plan, dec = localDec) => {
+      for (let guard = 0; sessionMinutes(plan.items) > budget && guard < 100; guard++) {
+        const step = TIME_STEPS.map((s) => ({ s, it: s.find(plan) })).find((x) => x.it);
+        if (!step) break;
+        if (step.s.remove || step.it.sets <= 1) plan.items.splice(plan.items.indexOf(step.it), 1);
+        else dec(step.it);
+      }
+    };
+    plans.forEach((p) => fitTime(p));
 
-  // 3. Priorität: Isolation (und Core) der Prioritätsmuskeln mehr Sätze
-  for (const m of p1) {
-    const keys = m === 'core' ? ['bauch', 'rumpf'] : [m];
-    for (const plan of plans) {
-      for (const it of plan.items) {
-        const ex = EXERCISES[it.id];
-        if (ex.t !== 'C' && ex.h.some((h) => keys.includes(h))) it.sets = Math.max(it.sets, ex.t === 'K' ? 3 : 4);
+    // Zusätzliche Übung für jeden Prioritätsmuskel an ceil(Tage/2) passenden Tagen – nur wenn die Zeit reicht
+    for (const m of p1) {
+      let added = 0;
+      const need = Math.ceil(days / 2);
+      for (const plan of byMinutes()) {
+        if (added >= need) break;
+        if (!dayFits(plan.kind, m)) continue;
+        const id = pickFor(m, plan, allowed);
+        if (!id) continue;
+        const sets = 3;
+        // Platz schaffen: Sätze/Übungen ohne Priorität kürzen (nie unter die Untergrenze des Muskels)
+        for (let guard = 0; sessionMinutes(plan.items) + cost(id, sets) > budget && guard < 20; guard++) {
+          const victim =
+            plan.items.find((it) => type(it) === 'I' && !isPrio(it) && it.sets > 2) ||
+            last(plan, (it) => LOW.includes(it.id) && !isPrio(it)) ||
+            last(plan, (it) => type(it) === 'K' && !isPrio(it) && it.sets > 2) ||
+            plan.items.find((it) => type(it) === 'C' && !isPrio(it) && it.sets > 2) ||
+            last(plan, (it) => type(it) !== 'C' && !isPrio(it) && !it.extra && keepsMinimum(it));
+          if (!victim) break;
+          if (victim.sets <= 2 || LOW.includes(victim.id)) plan.items.splice(plan.items.indexOf(victim), 1);
+          else victim.sets -= 1;
+        }
+        if (sessionMinutes(plan.items) + cost(id, sets) > budget) continue;
+        const firstC = plan.items.findIndex((it) => type(it) === 'C');
+        plan.items.splice(firstC >= 0 ? firstC + 1 : 0, 0, { id, sets, extra: true });
+        added++;
       }
     }
-  }
 
-  // 4. Zeit einhalten: Schritte in fester Reihenfolge; remove: Übung streichen, sonst einen Satz weniger.
-  // Eine Übung mit 1 Satz wird gestrichen statt auf 0 Sätze gekürzt.
-  const keepsMinimum = (it) => {
-    const m = volumeKey(keyOf(it.id));
-    return weeklyVolume(plans)[m] - it.sets >= limits(m, days).min;
-  };
-  const coreItems = (plan, pred = () => true) => plan.items.filter((it) => type(it) === 'K' && pred(it));
-  const sameMuscleTwice = (plan, it) => plan.items.filter((x) => EXERCISES[x.id].h[0] === EXERCISES[it.id].h[0]).length > 1;
-  const TIME_STEPS = [
-    { find: (plan) => plan.items.find((it) => type(it) === 'I' && !isPrio(it) && it.sets > 2), remove: false },
-    { find: (plan) => last(plan, (it) => ['S57', 'S74'].includes(it.id) && !isPrio(it)), remove: true },
-    { find: (plan) => last(plan, (it) => type(it) === 'K' && !isPrio(it) && it.sets > 2), remove: false },
-    { find: (plan) => (coreItems(plan, (it) => !isPrio(it)).length > 1 ? coreItems(plan, (it) => !isPrio(it)).pop() : null), remove: true },
-    { find: (plan) => plan.items.find((it) => type(it) === 'C' && !isPrio(it) && it.sets > 2), remove: false },
-    { find: (plan) => plan.items.find((it) => it.extra), remove: true },
-    { find: (plan) => plan.items.find((it) => type(it) !== 'C' && isPrio(it) && it.sets > 3), remove: false },
-    { find: (plan) => last(plan, (it) => type(it) === 'I' && !isPrio(it) && keepsMinimum(it)), remove: true },
-    { find: (plan) => last(plan, (it) => type(it) === 'I' && !isPrio(it)), remove: true },
-    { find: (plan) => plan.items.find((it) => type(it) === 'C' && isPrio(it) && it.sets > 2), remove: false },
-    { find: (plan) => plan.items.find((it) => type(it) !== 'C' && isPrio(it) && it.sets > 2), remove: false },
-    { find: (plan) => (coreItems(plan).length > 1 ? coreItems(plan).pop() : null), remove: true },
-    { find: (plan) => last(plan, (it) => type(it) === 'I' && sameMuscleTwice(plan, it)), remove: true },
-    // Rückfall, damit jede Einheit sicher in die Zeit passt
-    { find: (plan) => [...plan.items].sort((a, b) => Number(isPrio(a)) - Number(isPrio(b)) || b.sets - a.sets).find((it) => it.sets > 1), remove: false },
-    { find: (plan) => (plan.items.length > 1 ? plan.items[plan.items.length - 1] : null), remove: true },
-  ];
-  const localDec = (it) => { it.sets -= 1; };
-  const fitTime = (plan, dec = localDec) => {
-    for (let guard = 0; sessionMinutes(plan.items) > budget && guard < 100; guard++) {
-      const step = TIME_STEPS.map((s) => ({ s, it: s.find(plan) })).find((x) => x.it);
-      if (!step) break;
-      if (step.s.remove || step.it.sets <= 1) plan.items.splice(plan.items.indexOf(step.it), 1);
-      else dec(step.it);
-    }
-  };
-  plans.forEach((p) => fitTime(p));
-
-  // Zusätzliche Übung für jeden Prioritätsmuskel an ceil(Tage/2) passenden Tagen – nur wenn die Zeit reicht
-  for (const m of p1) {
-    let added = 0;
-    const need = Math.ceil(days / 2);
-    for (const plan of byMinutes()) {
-      if (added >= need) break;
-      if (!dayFits(plan.kind, m)) continue;
-      const id = pickFor(m, plan, allowed);
-      if (!id) continue;
-      const sets = 3;
-      // Platz schaffen: Sätze/Übungen ohne Priorität kürzen (nie unter die Untergrenze des Muskels)
-      for (let guard = 0; sessionMinutes(plan.items) + cost(id, sets) > budget && guard < 20; guard++) {
-        const victim =
-          plan.items.find((it) => type(it) === 'I' && !isPrio(it) && it.sets > 2) ||
-          last(plan, (it) => ['S57', 'S74'].includes(it.id) && !isPrio(it)) ||
-          last(plan, (it) => type(it) === 'K' && !isPrio(it) && it.sets > 2) ||
-          plan.items.find((it) => type(it) === 'C' && !isPrio(it) && it.sets > 2) ||
-          last(plan, (it) => type(it) !== 'C' && !isPrio(it) && !it.extra && keepsMinimum(it));
-        if (!victim) break;
-        if (victim.sets <= 2 || ['S57', 'S74'].includes(victim.id)) plan.items.splice(plan.items.indexOf(victim), 1);
-        else victim.sets -= 1;
+    // 5. Volumen: Untergrenzen auffüllen, Ziehen ≥ Drücken, freie Zeit für das größte Defizit (je Einheit)
+    const capOf = (k) => (p1.has(k) ? SESSION_CAP.prio : SESSION_CAP.normal);
+    const addSetLocal = (m, respectTarget) => {
+      for (const plan of byMinutes()) {
+        if (!dayFits(plan.kind, m)) continue;
+        if (sessionMinutes(plan.items) + 3 > budget) continue;
+        if (directSets(plan.items, m) >= capOf(m)) continue;
+        const it = plan.items.find((x) => directKey(x.id, m) && x.sets < 4);
+        if (it) {
+          it.sets += 1;
+          return true;
+        }
+        if (respectTarget) continue;
+        const id = pickFor(m, plan, allowed);
+        if (id) {
+          plan.items.push({ id, sets: 2 });
+          return true;
+        }
       }
-      if (sessionMinutes(plan.items) + cost(id, sets) > budget) continue;
-      const firstC = plan.items.findIndex((it) => type(it) === 'C');
-      plan.items.splice(firstC >= 0 ? firstC + 1 : 0, 0, { id, sets, extra: true });
-      added++;
-    }
-  }
-
-  // 5. Volumen: Untergrenzen auffüllen, Ziehen ≥ Drücken, freie Zeit für das größte Defizit (je Einheit)
-  const capOf = (k) => (p1.has(k) ? SESSION_CAP.prio : SESSION_CAP.normal);
-  const directKey = (id, k) => EXERCISES[id].h.some((m) => volumeKey(m) === k);
-  const addSetLocal = (m, respectTarget) => {
-    for (const plan of byMinutes()) {
-      if (!dayFits(plan.kind, m)) continue;
-      if (sessionMinutes(plan.items) + 3 > budget) continue;
-      if (directSets(plan.items, m) >= capOf(m)) continue;
-      const it = plan.items.find((x) => directKey(x.id, m) && x.sets < 4);
-      if (it) {
-        it.sets += 1;
-        return true;
-      }
-      if (respectTarget) continue;
-      const id = pickFor(m, plan, allowed);
-      if (id) {
-        plan.items.push({ id, sets: 2 });
-        return true;
+      return false;
+    };
+    for (let round = 0; round < 3; round++) {
+      for (const m of Object.keys(targets)) {
+        const min = limits(m, days).min;
+        for (let guard = 0; weeklyVolume(plans)[m] < min && guard < 6 && addSetLocal(m, false); guard++);
       }
     }
-    return false;
-  };
-  for (let round = 0; round < 3; round++) {
-    for (const m of Object.keys(targets)) {
-      const min = limits(m, days).min;
-      for (let guard = 0; weeklyVolume(plans)[m] < min && guard < 6 && addSetLocal(m, false); guard++);
+    if (enforcePushPull) {
+      for (let guard = 0; guard < 6; guard++) {
+        const pp = pushPull(weeklyVolume(plans));
+        if (pp.pull >= pp.push || !addSetLocal('ruecken_o', true)) break;
+      }
     }
-  }
-  if (enforcePushPull) {
-    for (let guard = 0; guard < 6; guard++) {
+    for (let guard = 0; guard < 30; guard++) {
+      const v = weeklyVolume(plans);
+      const deficits = Object.keys(targets)
+        .map((m) => [m, targets[m] - v[m]])
+        .filter(([m, d]) => d >= 1 && v[m] < limits(m, days).max)
+        .sort((a, b) => b[1] - a[1] || (p1.has(b[0]) ? 1 : 0) - (p1.has(a[0]) ? 1 : 0));
+      if (!deficits.length || !deficits.some(([m]) => addSetLocal(m, true))) break;
+    }
+
+    // 6. Eine Satzzahl je Übung; ab hier ändern sich Sätze nur noch überall gleich (setAll).
+    const setsOf = (id) => {
+      for (const p of plans) for (const it of p.items) if (it.id === id) return it.sets;
+      return 0;
+    };
+    const setAll = (id, n) => plans.forEach((p) => p.items.forEach((it) => { if (it.id === id) it.sets = n; }));
+    const globalDec = (it) => setAll(it.id, it.sets - 1);
+    const removeFrom = (plan, id) => { plan.items = plan.items.filter((it) => it.id !== id); };
+    const occurrences = (id) => plans.filter((p) => p.items.some((it) => it.id === id));
+    // Einen Satz weniger überall; steht die Übung schon bei 1 Satz, fällt sie in diesem Plan weg.
+    const reduce = (id, plan) => {
+      const s = setsOf(id);
+      if (s > 1) setAll(id, s - 1);
+      else removeFrom(plan, id);
+    };
+    unifySets(plans, (p) => fitTime(p, globalDec));
+
+    // 7. Regeln prüfen und reparieren: Obergrenzen je Woche, Sätze je Einheit, Zeit, Ziehen ≥ Drücken.
+    const contribution = (id, k) => {
+      const ex = EXERCISES[id];
+      return ex.h.filter((m) => volumeKey(m) === k).length + 0.5 * ex.n.filter((m) => volumeKey(m) === k).length;
+    };
+    const totalContribution = (id) => EXERCISES[id].h.length + 0.5 * EXERCISES[id].n.length || 1;
+    const share = (id, keys) => keys.reduce((s, k) => s + contribution(id, k), 0) / totalContribution(id);
+    const usedIds = () => [...new Set(plans.flatMap((p) => p.items.map((it) => it.id)))];
+    const longestWith = (id) => occurrences(id).sort((a, b) => sessionMinutes(b.items) - sessionMinutes(a.items))[0];
+    const isPrioId = (id) => isPrio({ id });
+    // Die Übung, die vor allem diese Muskeln trifft, verliert zuerst Sätze.
+    const reduceFor = (keys, nonPrioFirst) => {
+      const ids = usedIds().filter((id) => share(id, keys) > 0);
+      ids.sort((a, b) =>
+        (nonPrioFirst ? Number(isPrioId(a)) - Number(isPrioId(b)) : 0) ||
+        share(b, keys) - share(a, keys) ||
+        setsOf(b) - setsOf(a));
+      if (!ids.length) return false;
+      reduce(ids[0], longestWith(ids[0]));
+      return true;
+    };
+    const overMax = () => {
+      const v = weeklyVolume(plans);
+      return Object.keys(v).find((k) => v[k] > limits(k, days).max);
+    };
+    const overCap = (plan) => {
+      const keys = [...new Set(plan.items.flatMap((it) => EXERCISES[it.id].h.map(volumeKey)))];
+      return keys.find((k) => directSets(plan.items, k) > capOf(k));
+    };
+    const pushOverPull = () => {
       const pp = pushPull(weeklyVolume(plans));
-      if (pp.pull >= pp.push || !addSetLocal('ruecken_o', true)) break;
+      return enforcePushPull && pp.pull < pp.push;
+    };
+    const rulesHold = (skipPushPull = false) => {
+      for (const p of plans) {
+        if (sessionMinutes(p.items) > budget || overCap(p)) return false;
+        if (p.items.some((it) => it.sets < 1 || it.sets > 5)) return false;
+      }
+      return !overMax() && (skipPushPull || !pushOverPull());
+    };
+    // Änderung ausprobieren; verletzt sie eine Regel, wird sie zurückgenommen.
+    const attempt = (change, skipPushPull = false) => {
+      const saved = plans.map((p) => p.items.map((it) => ({ ...it })));
+      change();
+      if (rulesHold(skipPushPull)) return true;
+      plans.forEach((p, i) => { p.items = saved[i]; });
+      return false;
+    };
+    // Mehr Sätze für Muskel m: vorhandene Übung (überall gleich) oder neue Übung in einem passenden Plan.
+    const addFor = (m, { onlyPlan = null, newOnly = false, skipPushPull = false, maxSets = 4 } = {}) => {
+      const order = (onlyPlan ? [onlyPlan] : byMinutes()).filter((p) => dayFits(p.kind, m));
+      const raises = (limit) =>
+        order.flatMap((p) => p.items.filter((it) => directKey(it.id, m) && it.sets < limit).map((it) => it.id)).map((id) => () => setAll(id, setsOf(id) + 1));
+      const tries = [
+        ...(newOnly ? [] : raises(3)),
+        ...order.flatMap((p) => candidatesFor(m, p, allowed).map((id) => () => p.items.push({ id, sets: setsOf(id) || 2 }))),
+        ...(newOnly ? [] : raises(maxSets)),
+      ];
+      return tries.some((t) => attempt(t, skipPushPull));
+    };
+
+    const repair = () => {
+      for (let guard = 0; guard < 200; guard++) {
+        const k = overMax();
+        if (!k || !reduceFor([k], false)) break;
+      }
+      for (const plan of plans) {
+        for (let guard = 0; guard < 50; guard++) {
+          const k = overCap(plan);
+          if (!k) break;
+          const it = plan.items
+            .filter((x) => directKey(x.id, k))
+            .sort((a, b) => occurrences(a.id).length - occurrences(b.id).length || b.sets - a.sets)[0];
+          reduce(it.id, plan);
+        }
+      }
+      plans.forEach((p) => fitTime(p, globalDec));
+      if (enforcePushPull) {
+        for (let guard = 0; guard < 40 && pushOverPull(); guard++) {
+          const v = weeklyVolume(plans);
+          const pull = ['ruecken_o', 'lat'].sort((a, b) => targets[b] - v[b] - (targets[a] - v[a]));
+          if (!pull.some((m) => addFor(m, { skipPushPull: true }))) break;
+        }
+        for (let guard = 0; guard < 80 && pushOverPull(); guard++) if (!reduceFor(['brust', 'schulter_v'], true)) break;
+      }
+    };
+    repair();
+
+    // 8. Auffüllen, nur mit Änderungen, die alle Regeln einhalten:
+    // Untergrenzen, mindestens 4 Übungen je Einheit, Zielvolumen; zu Hause zusätzlich freie Zeit nutzen.
+    const fillKeys = Object.keys(targets);
+    for (const m of fillKeys) {
+      for (let guard = 0; guard < 10 && weeklyVolume(plans)[m] < limits(m, days).min; guard++) if (!addFor(m)) break;
+    }
+    for (const plan of plans) {
+      for (let guard = 0; guard < 12 && plan.items.length < MIN_ITEMS; guard++) {
+        const v = weeklyVolume(plans);
+        const order = fillKeys.filter((m) => dayFits(plan.kind, m)).sort((a, b) => targets[b] - v[b] - (targets[a] - v[a]));
+        if (order.some((m) => addFor(m, { onlyPlan: plan, newOnly: true }))) continue;
+        // Fehlt nur Zeit (eine Isolation mit 2 Sätzen = 5 Minuten), verliert die längste Übung ohne Priorität einen Satz.
+        if (sessionMinutes(plan.items) + 5 <= budget) break;
+        const room = [...plan.items].sort((a, b) => Number(isPrio(a)) - Number(isPrio(b)) || b.sets - a.sets).find((it) => it.sets > 2);
+        if (!room) break;
+        setAll(room.id, room.sets - 1);
+      }
+    }
+    const fillToward = (goalOf, plansFilter, maxSets = 4) => {
+      for (let guard = 0; guard < 60; guard++) {
+        const v = weeklyVolume(plans);
+        const open = fillKeys
+          .map((m) => [m, goalOf(m) - v[m]])
+          .filter(([, d]) => d >= 1)
+          .sort((a, b) => b[1] - a[1] || Number(p1.has(b[0])) - Number(p1.has(a[0])));
+        const targetsPlans = plansFilter ? plans.filter(plansFilter) : [null];
+        if (!targetsPlans.length) break;
+        const ok = open.some(([m]) => targetsPlans.some((p) => addFor(m, p ? { onlyPlan: p, maxSets } : { maxSets })));
+        if (!ok) break;
+      }
+    };
+    fillToward((m) => targets[m]);
+    if (home) {
+      // Zu Hause gibt es weniger Übungen: freie Zeit für mehr Sätze nutzen – erst bis zur Prioritätsmenge,
+      // Einheiten unter 60 % der Zeit danach bis zur Obergrenze (Sätze je Übung bis 5).
+      fillToward((m) => Math.max(targets[m], limits(m, days).prio), (p) => sessionMinutes(p.items) < 0.75 * minutes);
+      fillToward((m) => limits(m, days).max, (p) => sessionMinutes(p.items) < 0.6 * minutes, 5);
+    }
+
+    plans.forEach((p) => sortPlan(p, p1));
+    return plans;
+  };
+
+  // Zu Hause mit wenigen Oberkörper-Übungen trainiert jeder Tag den ganzen Körper (sonst fast leere
+  // Oberkörper-, Drück- oder Zieh-Tage). Bleibt mit Ober-/Unterkörper eine Einheit unter 4 Übungen oder
+  // unter 60 % der Zeit, rechnet die App auch Ganzkörper und nimmt den Plan mit weniger Mängeln.
+  const flaws = (list) =>
+    list.reduce((n, p) => n + (p.items.length < MIN_ITEMS ? 10 : 0) + (sessionMinutes(p.items) < 0.6 * minutes ? 1 : 0), 0);
+  const fewUpper = home && pool.filter(isUpper).length < UPPER_MIN;
+  let fullBody = fewUpper;
+  let plans = build(fullBody ? SPLITS_FULL[days] : SPLITS[days]);
+  if (home && !fullBody && days >= 4 && flaws(plans) > 0) {
+    const alt = build(SPLITS_FULL[days]);
+    if (flaws(alt) < flaws(plans)) {
+      fullBody = true;
+      plans = alt;
     }
   }
-  for (let guard = 0; guard < 30; guard++) {
-    const v = weeklyVolume(plans);
-    const deficits = Object.keys(targets)
-      .map((m) => [m, targets[m] - v[m]])
-      .filter(([m, d]) => d >= 1 && v[m] < limits(m, days).max)
-      .sort((a, b) => b[1] - a[1] || (p1.has(b[0]) ? 1 : 0) - (p1.has(a[0]) ? 1 : 0));
-    if (!deficits.length || !deficits.some(([m]) => addSetLocal(m, true))) break;
-  }
-
-  // 6. Eine Satzzahl je Übung; ab hier ändern sich Sätze nur noch überall gleich (setAll).
   const setsOf = (id) => {
     for (const p of plans) for (const it of p.items) if (it.id === id) return it.sets;
     return 0;
   };
-  const setAll = (id, n) => plans.forEach((p) => p.items.forEach((it) => { if (it.id === id) it.sets = n; }));
-  const globalDec = (it) => setAll(it.id, it.sets - 1);
-  const removeFrom = (plan, id) => { plan.items = plan.items.filter((it) => it.id !== id); };
-  const occurrences = (id) => plans.filter((p) => p.items.some((it) => it.id === id));
-  // Einen Satz weniger überall; steht die Übung schon bei 1 Satz, fällt sie in diesem Plan weg.
-  const reduce = (id, plan) => {
-    const s = setsOf(id);
-    if (s > 1) setAll(id, s - 1);
-    else removeFrom(plan, id);
-  };
-  unifySets(plans, (p) => fitTime(p, globalDec));
-
-  // 7. Regeln prüfen und reparieren: Obergrenzen je Woche, Sätze je Einheit, Zeit, Ziehen ≥ Drücken.
-  const contribution = (id, k) => {
-    const ex = EXERCISES[id];
-    return ex.h.filter((m) => volumeKey(m) === k).length + 0.5 * ex.n.filter((m) => volumeKey(m) === k).length;
-  };
-  const totalContribution = (id) => EXERCISES[id].h.length + 0.5 * EXERCISES[id].n.length || 1;
-  const share = (id, keys) => keys.reduce((s, k) => s + contribution(id, k), 0) / totalContribution(id);
   const usedIds = () => [...new Set(plans.flatMap((p) => p.items.map((it) => it.id)))];
-  const longestWith = (id) => occurrences(id).sort((a, b) => sessionMinutes(b.items) - sessionMinutes(a.items))[0];
-  const isPrioId = (id) => isPrio({ id });
-  // Die Übung, die vor allem diese Muskeln trifft, verliert zuerst Sätze.
-  const reduceFor = (keys, nonPrioFirst) => {
-    const ids = usedIds().filter((id) => share(id, keys) > 0);
-    ids.sort((a, b) =>
-      (nonPrioFirst ? Number(isPrioId(a)) - Number(isPrioId(b)) : 0) ||
-      share(b, keys) - share(a, keys) ||
-      setsOf(b) - setsOf(a));
-    if (!ids.length) return false;
-    reduce(ids[0], longestWith(ids[0]));
-    return true;
-  };
-  const overMax = () => {
-    const v = weeklyVolume(plans);
-    return Object.keys(v).find((k) => v[k] > limits(k, days).max);
-  };
-  const overCap = (plan) => {
-    const keys = [...new Set(plan.items.flatMap((it) => EXERCISES[it.id].h.map(volumeKey)))];
-    return keys.find((k) => directSets(plan.items, k) > capOf(k));
-  };
-  const pushOverPull = () => {
-    const pp = pushPull(weeklyVolume(plans));
-    return enforcePushPull && pp.pull < pp.push;
-  };
-  const rulesHold = (skipPushPull = false) => {
-    for (const p of plans) {
-      if (sessionMinutes(p.items) > budget || overCap(p)) return false;
-      if (p.items.some((it) => it.sets < 1 || it.sets > 5)) return false;
-    }
-    return !overMax() && (skipPushPull || !pushOverPull());
-  };
-  // Änderung ausprobieren; verletzt sie eine Regel, wird sie zurückgenommen.
-  const attempt = (change, skipPushPull = false) => {
-    const saved = plans.map((p) => p.items.map((it) => ({ ...it })));
-    change();
-    if (rulesHold(skipPushPull)) return true;
-    plans.forEach((p, i) => { p.items = saved[i]; });
-    return false;
-  };
-  // Mehr Sätze für Muskel m: vorhandene Übung (überall gleich) oder neue Übung in einem passenden Plan.
-  const addFor = (m, { onlyPlan = null, newOnly = false, skipPushPull = false, maxSets = 4 } = {}) => {
-    const order = (onlyPlan ? [onlyPlan] : byMinutes()).filter((p) => dayFits(p.kind, m));
-    const raises = (limit) =>
-      order.flatMap((p) => p.items.filter((it) => directKey(it.id, m) && it.sets < limit).map((it) => it.id)).map((id) => () => setAll(id, setsOf(id) + 1));
-    const tries = [
-      ...(newOnly ? [] : raises(3)),
-      ...order.flatMap((p) => candidatesFor(m, p, allowed).map((id) => () => p.items.push({ id, sets: setsOf(id) || 2 }))),
-      ...(newOnly ? [] : raises(maxSets)),
-    ];
-    return tries.some((t) => attempt(t, skipPushPull));
-  };
-
-  const repair = () => {
-    for (let guard = 0; guard < 200; guard++) {
-      const k = overMax();
-      if (!k || !reduceFor([k], false)) break;
-    }
-    for (const plan of plans) {
-      for (let guard = 0; guard < 50; guard++) {
-        const k = overCap(plan);
-        if (!k) break;
-        const it = plan.items
-          .filter((x) => directKey(x.id, k))
-          .sort((a, b) => occurrences(a.id).length - occurrences(b.id).length || b.sets - a.sets)[0];
-        reduce(it.id, plan);
-      }
-    }
-    plans.forEach((p) => fitTime(p, globalDec));
-    if (enforcePushPull) {
-      for (let guard = 0; guard < 40 && pushOverPull(); guard++) {
-        const v = weeklyVolume(plans);
-        const pull = ['ruecken_o', 'lat'].sort((a, b) => targets[b] - v[b] - (targets[a] - v[a]));
-        if (!pull.some((m) => addFor(m, { skipPushPull: true }))) break;
-      }
-      for (let guard = 0; guard < 80 && pushOverPull(); guard++) if (!reduceFor(['brust', 'schulter_v'], true)) break;
-    }
-  };
-  repair();
-
-  // 8. Auffüllen, nur mit Änderungen, die alle Regeln einhalten:
-  // Untergrenzen, mindestens 4 Übungen je Einheit, Zielvolumen; zu Hause zusätzlich freie Zeit nutzen.
-  const fillKeys = Object.keys(targets);
-  for (const m of fillKeys) {
-    for (let guard = 0; guard < 10 && weeklyVolume(plans)[m] < limits(m, days).min; guard++) if (!addFor(m)) break;
-  }
-  const MIN_ITEMS = 4;
-  for (const plan of plans) {
-    for (let guard = 0; guard < 12 && plan.items.length < MIN_ITEMS; guard++) {
-      const v = weeklyVolume(plans);
-      const order = fillKeys.filter((m) => dayFits(plan.kind, m)).sort((a, b) => targets[b] - v[b] - (targets[a] - v[a]));
-      if (order.some((m) => addFor(m, { onlyPlan: plan, newOnly: true }))) continue;
-      // Fehlt nur Zeit (eine Isolation mit 2 Sätzen = 5 Minuten), verliert die längste Übung ohne Priorität einen Satz.
-      if (sessionMinutes(plan.items) + 5 <= budget) break;
-      const room = [...plan.items].sort((a, b) => Number(isPrio(a)) - Number(isPrio(b)) || b.sets - a.sets).find((it) => it.sets > 2);
-      if (!room) break;
-      setAll(room.id, room.sets - 1);
-    }
-  }
-  const fillToward = (goalOf, plansFilter, maxSets = 4) => {
-    for (let guard = 0; guard < 60; guard++) {
-      const v = weeklyVolume(plans);
-      const open = fillKeys
-        .map((m) => [m, goalOf(m) - v[m]])
-        .filter(([, d]) => d >= 1)
-        .sort((a, b) => b[1] - a[1] || Number(p1.has(b[0])) - Number(p1.has(a[0])));
-      const targetsPlans = plansFilter ? plans.filter(plansFilter) : [null];
-      if (!targetsPlans.length) break;
-      const ok = open.some(([m]) => targetsPlans.some((p) => addFor(m, p ? { onlyPlan: p, maxSets } : { maxSets })));
-      if (!ok) break;
-    }
-  };
-  fillToward((m) => targets[m]);
-  if (location !== 'studio') {
-    // Zu Hause gibt es weniger Übungen: freie Zeit für mehr Sätze nutzen – erst bis zur Prioritätsmenge,
-    // Einheiten unter 60 % der Zeit danach bis zur Obergrenze (Sätze je Übung bis 5).
-    fillToward((m) => Math.max(targets[m], limits(m, days).prio), (p) => sessionMinutes(p.items) < 0.75 * minutes);
-    fillToward((m) => limits(m, days).max, (p) => sessionMinutes(p.items) < 0.6 * minutes, 5);
-  }
-
-  plans.forEach((p) => sortPlan(p, p1));
 
   // Hinweis, wenn Muskeln unter der empfohlenen Untergrenze bleiben: ohne passende Übung bzw. zu wenig Zeit
   const finalV = weeklyVolume(plans);
   const shortOf = Object.keys(targets).filter((m) => limits(m, days).min > 0 && finalV[m] < limits(m, days).min);
   const hasExercise = (m) => Object.keys(EXERCISES).some((id) => allowed(id) && directKey(id, m));
   const nameOf = (m) => (m === 'core' ? 'Rumpf' : MUSCLES[m]);
-  const noExercise = shortOf.filter((m) => !hasExercise(m));
   const noTime = shortOf.filter((m) => hasExercise(m));
-  if (noExercise.length) notes.push(`Für ${joinNames(noExercise.map(nameOf))} gibt es ohne Studio keine passenden Übungen.`);
+  const noExercise = home ? [] : shortOf.filter((m) => !hasExercise(m));
+  if (noExercise.length) notes.push(`Für ${joinNames(noExercise.map(nameOf))} gibt es keine passende Übung im Katalog.`);
   if (noTime.length) {
     notes.push(`Für ${joinNames(noTime.map(nameOf))} reicht die Zeit nicht ganz für die empfohlene Wochenmenge. Mehr Minuten pro Training oder ein Tag mehr helfen.`);
   }
+  // Zu Hause: Muskeln ohne Übung mit dieser Ausstattung (unter der Untergrenze oder Ziel-Muskel) – Hinweis in explainPlan.
+  const lacking = [...shortOf, ...[...p1].filter((m) => !shortOf.includes(m))].filter((m) => !hasExercise(m));
+  const { missing, noHome } = home ? missingEquipment(lacking, equipment, catalog, nameOfEx) : { missing: [], noHome: [] };
   if (plans.some((p) => sessionMinutes(p.items) > budget)) {
     notes.push(`Eine Einheit dauert etwas länger als ${minutes} Minuten. Lassen Sie bei Zeitmangel die letzte Übung weg.`);
   }
@@ -658,8 +810,13 @@ export function generatePlans(input, catalog) {
     items: p.items.map((it) => ({ id: it.id, ...goals[it.id], sets: it.sets })),
     minutes: Math.round(sessionMinutes(p.items)),
   }));
-  if (bodyweightOnly && days >= 4) notes.push('Ohne Geräte gibt es für den Oberkörper nur wenige Übungen. Deshalb trainieren Sie an jedem Tag den ganzen Körper.');
-  if (bodyweightOnly) notes.push('Ohne Geräte fehlen Zugübungen für Rücken und Bizeps. Für diese Muskeln ist ein Training im Studio oder mit Kurzhanteln nötig.');
+  if (home && fullBody && days >= 4) {
+    notes.push(
+      fewUpper
+        ? `${equipment.length ? 'Mit Ihrer Ausstattung' : 'Ohne Geräte'} gibt es für den Oberkörper nur wenige Übungen. Deshalb trainieren Sie an jedem Tag den ganzen Körper.`
+        : 'Mit getrennten Tagen für Ober- und Unterkörper wären einzelne Einheiten zu kurz. Deshalb trainieren Sie an jedem Tag den ganzen Körper.'
+    );
+  }
   if (Number(input && input.days) > 5) notes.push('Mehr als 5 Trainingstage bringen kaum zusätzlichen Nutzen; der Plan nutzt 5 Tage.');
   return {
     plans: out,
@@ -671,10 +828,44 @@ export function generatePlans(input, catalog) {
     days,
     minutes,
     location,
-    splitName: bodyweightOnly ? 'Ganzkörper' : SPLIT_NAMES[days],
+    equipment: home ? equipment : [],
+    missing,
+    noHome,
+    splitName: fullBody ? 'Ganzkörper' : SPLIT_NAMES[days],
     notes,
   };
 }
+
+// Zu Hause: Für Muskeln ohne eigene Übung (muscles) das kleinste zusätzliche Gerät, mit dem es eine gäbe
+// (bei Gleichstand die bevorzugte Übung aus CANDIDATES). Gleiche Geräte werden zusammengefasst.
+// Ergebnis: missing = [{ extra: [Gerät…], muscles: [m…], examples: [Name…] }], noHome = Muskeln ohne Übung zu Hause.
+function missingEquipment(muscles, equipment, catalog, nameOfEx) {
+  const inCatalog = inCatalogFor(catalog);
+  const have = effectiveEquipment(equipment);
+  const missing = [];
+  const noHome = [];
+  for (const m of muscles) {
+    const keys = m === 'core' ? ['bauch', 'rumpf'] : [m];
+    const order = keys.flatMap((k) => CANDIDATES[k] || []);
+    const options = Object.keys(EXERCISES)
+      .filter((id) => inCatalog(id) && !EXERCISES[id].needs.includes('studio') && EXERCISES[id].h.some((h) => volumeKey(h) === m))
+      .map((id) => ({ id, extra: EXERCISES[id].needs.filter((k) => !have.has(k)) }))
+      .sort((a, b) => a.extra.length - b.extra.length || rankIn(order, a.id) - rankIn(order, b.id));
+    if (!options.length) {
+      noHome.push(m);
+      continue;
+    }
+    const best = options[0];
+    const key = best.extra.join('+');
+    let group = missing.find((g) => g.extra.join('+') === key);
+    if (!group) missing.push((group = { extra: best.extra, muscles: [], examples: [] }));
+    group.muscles.push(m);
+    const name = nameOfEx.get(best.id) ?? best.id;
+    if (!group.examples.includes(name) && group.examples.length < 2) group.examples.push(name);
+  }
+  return { missing, noHome };
+}
+const rankIn = (order, id) => (order.includes(id) ? order.indexOf(id) : order.length);
 
 // „a, b und c“
 const joinNames = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} und ${list[list.length - 1]}` : list.join(''));
@@ -685,9 +876,13 @@ export function explainPlan(result) {
   const nameOf = (m) => (m === 'core' ? 'Bauch und Rumpf' : MUSCLES[m]);
   const avg = (keys) => Math.round(keys.reduce((s, m) => s + result.weekly[m], 0) / Math.max(1, keys.length));
   const lines = [`Ihr Plan: ${result.splitName} an ${days} Tagen pro Woche, je etwa ${result.minutes} Minuten.`];
+  if (result.location === 'home') lines.push(equipmentText(result.equipment));
   const daysWith = (m) => result.plans.filter((p) => p.items.some((it) => [...EXERCISES[it.id].h, ...EXERCISES[it.id].n].includes(m))).length;
+  const zero = BIG.filter((m) => !(result.weekly[m] > 0));
   lines.push(
-    BIG.every((m) => daysWith(m) >= 2)
+    zero.length
+      ? `Die großen Muskelgruppen arbeiten möglichst an zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Ausnahme mit dieser Ausstattung: ${joinNames(zero.map(nameOf))} (siehe unten). Häufigkeit und genug Sätze pro Woche sind laut aktueller Forschung die wichtigsten Bausteine für mehr Kraft und Muskeln.`
+      : BIG.every((m) => daysWith(m) >= 2)
       ? 'Jede große Muskelgruppe arbeitet an mindestens zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Das und genug Sätze pro Woche sind laut aktueller Forschung die wichtigsten Bausteine für mehr Kraft und Muskeln.'
       : 'Jede große Muskelgruppe arbeitet möglichst an zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Das und genug Sätze pro Woche sind laut aktueller Forschung die wichtigsten Bausteine für mehr Kraft und Muskeln.'
   );
@@ -695,20 +890,48 @@ export function explainPlan(result) {
   const goals = result.chosen.map((k) => GOALS.find((g) => g.key === k)).filter((g) => g && g.p1.length);
   const prio = result.p1;
   const more = prio.filter((m) => result.weekly[m] > limits(m, days).base);
-  const less = prio.filter((m) => !more.includes(m));
+  // Muskeln ohne einen einzigen Satz gehören nicht zu „nicht mehr als üblich“ – sie stehen unten bei „fehlt“.
+  const less = prio.filter((m) => !more.includes(m) && result.weekly[m] > 0);
   const goalText = (list) => `${list.length > 1 ? 'Ihre Ziele' : 'Ihr Ziel'} „${list.map((g) => g.label).join('“ und „')}“`;
   const goalsMore = goals.filter((g) => g.p1.some((m) => more.includes(volumeKey(m))));
   const goalsLess = goals.filter((g) => !goalsMore.includes(g));
   if (more.length) {
     lines.push(`Für ${goalText(goalsMore)} bekommen diese Muskeln mehr Sätze (etwa ${avg(more)} pro Woche) und kommen früh in der Einheit dran, wenn Sie frisch sind: ${joinNames(more.map(nameOf))}.`);
   }
-  if (less.length && goals.length) {
+  // Ehrlich: unter der üblichen Menge heißt „weniger als üblich“, nicht „nicht mehr als üblich“.
+  const fewer = less.filter((m) => result.weekly[m] < limits(m, days).base);
+  const usual = less.filter((m) => !fewer.includes(m));
+  if (usual.length && goals.length) {
     const reason = result.location === 'studio' ? 'reicht die Zeit' : 'reichen zu Hause Zeit oder Übungen';
-    lines.push(`${goalsLess.length ? `${goalText(goalsLess)}: ` : ''}Für diese Muskeln ${reason} nicht für mehr Sätze als üblich: ${joinNames(less.map(nameOf))}.`);
+    lines.push(`${goalsLess.length ? `${goalText(goalsLess)}: ` : ''}Für diese Muskeln ${reason} nicht für mehr Sätze als üblich: ${joinNames(usual.map(nameOf))}.`);
+  }
+  if (fewer.length && goals.length) {
+    const reason = result.location === 'studio' ? 'Mit der verfügbaren Zeit' : 'Mit dieser Ausstattung';
+    lines.push(`${reason} bekommen diese Muskeln trotz Ziel weniger Sätze als üblich (etwa ${avg(fewer)} pro Woche): ${joinNames(fewer.map(nameOf))}.`);
   }
   const others = Object.keys(result.targets).filter((m) => !result.p1.includes(m) && BIG.includes(m) && result.weekly[m] > 0);
   if (others.length) lines.push(`Die übrigen großen Muskeln trainieren Sie mit etwa ${avg(others)} Sätzen pro Woche weiter, damit Ihr Körper im Gleichgewicht bleibt.`);
+  // Zu Hause: was mit der Ausstattung fehlt, und welches Gerät helfen würde
+  const eq = (key) => EQUIPMENT.find((e) => e.key === key);
+  for (const g of result.missing || []) {
+    lines.push(
+      `Ohne ${joinNames(g.extra.map((k) => eq(k).name))} fehlt eine Übung für diese Muskeln: ${joinNames(g.muscles.map(nameOf))}. ` +
+      `Mit ${joinNames(g.extra.map((k) => eq(k).dat))} kämen z. B. „${g.examples.join('“ und „')}“ dazu.`
+    );
+  }
+  // Ohne eigene Übung zu Hause: arbeitet der Muskel bei anderen Übungen mit, ist das die ehrliche Antwort.
+  const along = (result.noHome || []).filter((m) => result.weekly[m] > 0);
+  const none = (result.noHome || []).filter((m) => !along.includes(m));
+  if (along.length) lines.push(`Für diese Muskeln gibt es zu Hause keine eigene Übung in der App: ${joinNames(along.map(nameOf))}. Sie arbeiten bei anderen Übungen mit.`);
+  if (none.length) lines.push(`Für diese Muskeln gibt es zu Hause keine Übung in der App: ${joinNames(none.map(nameOf))}. Dafür braucht es das Studio.`);
   return lines;
+}
+
+// „Für Ihre Ausstattung: Kurzhanteln, flache Hantelbank.“ bzw. ohne Geräte nur Körpergewicht.
+export function equipmentText(equipment) {
+  const names = normalizeEquipment(equipment).map((k) => EQUIPMENT.find((e) => e.key === k).name);
+  if (!names.length) return 'Zu Hause ohne Geräte: Sie trainieren mit dem eigenen Körpergewicht.';
+  return `Für Ihre Ausstattung: ${names.join(', ')}. Dazu kommen Übungen mit dem eigenen Körpergewicht.`;
 }
 
 export const SAFETY_NOTES = Object.freeze([

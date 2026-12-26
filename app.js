@@ -4,7 +4,7 @@ import { createStore, indexedDbAdapter } from './shell/store.js';
 import { loadCatalog } from './shell/catalog.js';
 import { now, newId } from './shell/clock.js';
 import { actions } from './domain/actions.js';
-import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, screenKey, acceptsInput, BACKUP_ROUTE, PLANS_ROUTE, COACH_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE, DEFAULT_ROUTE } from './domain/ui-state.js';
+import { uiActions, normalizeRoute, parseRoute, planRoute, balanceRoute, homeEditRoute, editSheetOf, screenKey, acceptsInput, sanitizeVoiceName, BACKUP_ROUTE, PLANS_ROUTE, COACH_ROUTE, TRAINING_ROUTE, HISTORY_ROUTE, DEFAULT_ROUTE } from './domain/ui-state.js';
 import { prefill, nextSetNo, entryState } from './domain/entry.js';
 import { runningTraining, isEmptyTraining, autoEndedEmpty } from './domain/training.js';
 import { suggestion, goalSuggestion } from './domain/progress.js';
@@ -16,7 +16,8 @@ import { syncTimer } from './ui/timer.js';
 import { createWakeLock } from './shell/wakelock.js';
 import { createSpeech } from './shell/speech.js';
 import { timerState } from './domain/timer.js';
-import { findProgram, buildCues, cuesBetween, sessionElapsed } from './domain/coach.js';
+import { findProgram, buildCues, cuesBetween, sessionElapsed, sessionTimeline, stateAt, jumpCue, finishCue, circuitEnd } from './domain/coach.js';
+import { corePlanOutcome } from './domain/core-plan.js';
 import { coachView } from './ui/screens/coach.js';
 import { adoptionArgs } from './ui/screens/plan-wizard.js';
 import { shareOrDownload, pickFileText } from './shell/backup-file.js';
@@ -42,13 +43,16 @@ let screenChangedAt = -Infinity;
 function render() {
   const { data, ui, saveFailed } = store.getState();
   if (renderedRoute !== null) scrollByRoute.set(renderedRoute, window.scrollY);
-  root.innerHTML = renderApp({ data, ui, saveFailed, catalog, now: now() });
+  speech.setPreferred(ui.coachVoiceName ?? null); // gemerkte Stimme, sonst automatisch die beste
+  root.innerHTML = renderApp({ data, ui, saveFailed, catalog, now: now(), voices: speech.voices(), speechSupported: speech.supported });
   // Lage des Bestätigungsdialogs über CSSOM setzen (die Sicherheitsregel CSP verbietet Inline-Styles).
   for (const el of root.querySelectorAll('[data-top]')) el.style.top = `${Number(el.dataset.top)}px`;
   if (location.hash !== ui.route) history.replaceState(null, '', ui.route);
   window.scrollTo(0, scrollByRoute.get(ui.route) ?? 0);
   renderedRoute = ui.route;
-  const key = screenKey(ui);
+  // Fertig-Bildschirm des Coachs gilt als neuer Bildschirm (Doppeltipp auf „Vor“ trifft nicht „Fertig“).
+  const coachDone = parseRoute(ui.route).screen === 'coach-lauf' && Boolean(coachView(ui, now())?.done);
+  const key = `${screenKey(ui)}${coachDone ? '|fertig' : ''}`;
   if (key !== renderedScreen) {
     renderedScreen = key;
     screenChangedAt = performance.now();
@@ -329,10 +333,20 @@ function openDialog(args, event) {
 
 // Zerstörende Wahl im Dialog; je Dialog eine Funktion (spätere Stories ergänzen CONFIRMS).
 const CONFIRMS = {
-  async 'coach-stop'() {
+  async 'coach-stop'(o, args = {}) {
     speech.stop();
+    // Plan-Einheit vorzeitig beendet, Nik zählt sie trotzdem (zweiter Knopf im Dialog).
+    if (args.choice === 'extra') await countPlanSession(store.getState().ui.coach);
     await store.dispatch('ui.closeAll');
     await store.dispatch('ui.coachStop');
+  },
+  async 'core-restart'() {
+    await store.dispatch('corePlanRestart');
+    await store.dispatch('ui.closeAll');
+  },
+  async 'core-step-back'() {
+    await store.dispatch('corePlanStepBack');
+    await store.dispatch('ui.closeAll');
   },
   async 'replace-data'() {
     const text = pendingBackupText;
@@ -412,10 +426,10 @@ async function reopenTraining(trainingId) {
   await navigate(TRAINING_ROUTE);
 }
 
-async function confirmDialog() {
+async function confirmDialog(args = {}) {
   const o = store.getState().ui.overlay;
   if (!o || o.kind !== 'dialog' || !Object.hasOwn(CONFIRMS, o.dialog)) return;
-  await CONFIRMS[o.dialog](o);
+  await CONFIRMS[o.dialog](o, args);
 }
 
 // Geräte-Notiz speichern: Feld erst jetzt lesen (AD-15).
@@ -535,8 +549,30 @@ async function adoptGeneratedPlans() {
 // --- Coach-Bereich: Takt aus Startzeit und Pausen, Ansagen zu festen Zeitpunkten, Ziffern einmal pro Sekunde ---
 let coachTimer = null;
 let coachLast = null; // vergangene Zeit beim letzten Takt (ms)
-let coachResync = true;
-let lastCoachSkip = 0;
+let coachResync = true; // true: nach Start; 'resume': nach „Weiter“; 'jump': nach Zurück/Vor
+let lastCoachJump = 0;
+// Zurück/Vor, während die Einheit angehalten ist: beim „Weiter“ den neuen Abschnitt ansagen (statt zu raten).
+let jumpedWhilePaused = false;
+
+// 4-Wochen-Core-Plan: Einheit zählen (einmal je Sitzung – corePlanDone erkennt dieselbe Sitzung an `run`).
+let countedRun = null;
+function countPlanSession(c) {
+  const program = c ? findProgram(c.programKey) : null;
+  if (!program || !program.plan) return Promise.resolve(false);
+  const run = typeof c.run === 'number' ? c.run : c.startedAt;
+  if (countedRun === run) return Promise.resolve(true);
+  countedRun = run;
+  const { level, week, session } = program.plan;
+  // Ergebnis vorher berechnen (Stufe geschafft? zählt gar nicht?) und in der Sitzung merken (Fertig-Bildschirm).
+  const outcome = corePlanOutcome(store.getState().data, { level, week, session, run });
+  return store.dispatch('corePlanDone', { level, week, session, run }).then((ok) => (outcome ? store.dispatch('ui.coachOutcome', { outcome, run }) : ok));
+}
+
+// Plan-Einheit: geschafft, sobald der Zirkel durch ist – auch angehalten nach „Vor“ (das Dehnen zählt nicht mit).
+function countIfCircuitDone(c, t) {
+  if (!c || !findProgram(c.programKey)?.plan) return;
+  if (sessionElapsed(c, t) >= circuitEnd(sessionTimeline(c))) countPlanSession(c).catch(console.error);
+}
 
 // Ansagen der Sitzung (mit oder ohne Aufwärmen und Dehnen); buildCues merkt sich das Ergebnis selbst.
 function cuesFor(session) {
@@ -548,6 +584,7 @@ function syncCoach() {
   clearTimeout(coachTimer);
   coachTimer = null;
   const { ui } = store.getState();
+  countIfCircuitDone(ui.coach, now());
   if (!ui.coach && parseRoute(ui.route).screen === 'coach-lauf') {
     store.dispatch('ui.navigate', { route: COACH_ROUTE }).catch(console.error); // keine Einheit (z. B. Adresse von Hand)
     return;
@@ -569,14 +606,22 @@ function syncCoach() {
     if (!c || c.pausedAt !== null || parseRoute(st.ui.route).screen !== 'coach-lauf') return;
     const t = now();
     const el = sessionElapsed(c, t);
-    if (coachResync || coachLast === null || el < coachLast) {
-      // Nach Start oder Überspringen: Ansagen der letzten 1,5 s noch sprechen (z. B. „Pause. Als Nächstes …“);
+    if (coachResync === 'jump') {
+      // Nach Zurück/Vor: den Abschnitt ansagen (Übung: Name und Start-Hinweis; Pause: „Pause. Als Nächstes …“).
+      const seg = stateAt(sessionTimeline(c), el).segment;
+      const text = seg ? jumpCue(findProgram(c.programKey), seg, { extras: c.extras === true }) : '';
+      if (text && st.ui.coachVoice !== false) speech.say(text);
+      coachLast = el;
+      coachResync = false;
+    } else if (coachResync || coachLast === null || el < coachLast) {
+      // Nach dem Start: Ansagen der letzten 1,5 s noch sprechen (z. B. „Wir starten mit …“);
       // nach „Weiter“ nichts wiederholen.
       coachLast = coachResync === 'resume' ? el : el - 1500;
       coachResync = false;
     }
     if (st.ui.coachVoice !== false) for (const cue of cuesBetween(cuesFor(c), coachLast, el)) speech.say(cue.text);
     coachLast = el;
+    countIfCircuitDone(c, t);
     const v = coachView(st.ui, t);
     if (!v) return;
     if (v.done) {
@@ -602,14 +647,50 @@ function coachStart(args) {
   // iOS: Sprache muss im Tipp freigeschaltet werden
   if (ui.coachVoice !== false) speech.unlock(' '); // stilles Freischalten, die erste Ansage folgt sofort
   coachResync = true;
+  jumpedWhilePaused = false;
   return store.dispatch('ui.coachStart', { programKey: args.programKey });
 }
 
 function coachResume() {
   const { ui } = store.getState();
   if (ui.coachVoice !== false) speech.unlock(' ');
-  coachResync = 'resume';
+  // Nach Zurück/Vor in der Pause wird der neue Abschnitt angesagt, sonst nichts wiederholt.
+  coachResync = jumpedWhilePaused ? 'jump' : 'resume';
+  jumpedWhilePaused = false;
   return store.dispatch('ui.coachResume');
+}
+
+// Zurück/Vor: Doppeltipp-Schutz (AD-15) – höchstens ein Sprung pro 700 ms. Ändert der Sprung nichts
+// (Vor am Ende, Zurück ganz am Anfang in der Pause), bleibt alles, wie es ist: keine Stille, kein Merker.
+function coachJump(action) {
+  const t = now();
+  if (t - lastCoachJump < 700) return undefined;
+  lastCoachJump = t;
+  const { ui } = store.getState();
+  const next = uiActions[action](ui, {}, { now: t });
+  if (!next.coach || next.coach === ui.coach) return undefined;
+  speech.stop();
+  const c = next.coach;
+  if (stateAt(sessionTimeline(c), sessionElapsed(c, t)).done) {
+    // „Vor“ ans Ende: die Schluss-Ansage („Geschafft! …“) wie beim Durchlaufen (im Tipp, iOS-tauglich).
+    if (ui.coachVoice !== false) speech.unlock(finishCue(findProgram(c.programKey), { extras: c.extras === true }));
+    jumpedWhilePaused = false;
+  } else if (c.pausedAt !== null) {
+    jumpedWhilePaused = true;
+  }
+  coachResync = 'jump';
+  return store.dispatch(action);
+}
+
+// Stimme wählen: merken und gleich eine kurze Probe in dieser Stimme (der Tipp schaltet die Sprache frei).
+const VOICE_SAMPLE = 'Hallo! So klinge ich als Ihr Coach. Drei, zwei, eins, los!';
+function coachPickVoice(args) {
+  // Derselbe Name wie im Zustand (leer = „Automatisch“ → null); erst sprechen (iOS: nur direkt im Tipp
+  // erlaubt), dann merken.
+  const name = sanitizeVoiceName(args.name);
+  speech.setPreferred(name);
+  speech.unlock(VOICE_SAMPLE);
+  return store.dispatch('ui.coachVoiceName', { name });
 }
 
 // Befehle der Schale, die vor einer Aktion etwas aus der Seite lesen müssen.
@@ -627,14 +708,12 @@ const COMMANDS = {
     speech.stop();
     return store.dispatch('ui.coachPause');
   },
-  coachSkip: () => {
-    // Doppeltipp-Schutz (AD-15): höchstens ein Abschnitt pro 700 ms
-    const t = now();
-    if (t - lastCoachSkip < 700) return;
-    lastCoachSkip = t;
-    speech.stop();
-    coachResync = true;
-    return store.dispatch('ui.coachSkip');
+  coachSkip: () => coachJump('ui.coachSkip'),
+  coachBack: () => coachJump('ui.coachBack'),
+  coachPickVoice: (args) => coachPickVoice(args),
+  coachVoiceTest: () => {
+    speech.setPreferred(store.getState().ui.coachVoiceName ?? null);
+    speech.unlock(VOICE_SAMPLE);
   },
   coachStopAsk: async (args, event) => {
     // Erst anhalten, dann fragen: Zeit und Ansagen laufen hinter dem Dialog nicht weiter.
@@ -652,7 +731,7 @@ const COMMANDS = {
   openEditSet: (args) => openEditSet(args),
   saveEditSet: () => saveEditSet(),
   openDialog: (args, event) => openDialog(args, event),
-  confirmDialog: () => confirmDialog(),
+  confirmDialog: (args) => confirmDialog(args),
   reopenTraining: (args) => reopenTraining(args.trainingId),
   addTodayExercise: (args) => addTodayExercise(args.exerciseId),
   submitNote: () => submitNote(),
@@ -744,6 +823,10 @@ async function start() {
 
   render();
   store.subscribe(render);
+  // Stimmen kommen auf iOS verzögert: Coach-Reiter mit der Stimmenliste neu zeichnen.
+  speech.onVoicesChanged(() => {
+    if (parseRoute(store.getState().ui.route).screen === 'coach') render();
+  });
   root.addEventListener('click', onClick);
   root.addEventListener('keydown', onKeyDown);
   window.addEventListener('hashchange', onHashChange);

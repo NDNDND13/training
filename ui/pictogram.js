@@ -37,10 +37,13 @@ export function loopT(ms) {
 
 // Großes Piktogramm der Bühne: Startbild als Ausgangszustand, die Schale animiert danach.
 // `fit`: Coach – Ausschnitt auf die Figur zugeschnitten (siehe fittedViewBox; ohne Browser unverändert).
-export function stagePictogram(entry, { fit = false } = {}) {
+// `still`: nur das Startbild, ohne Animation (Coach-Pause: Vorschau der nächsten Übung) – ohne
+// data-stage-pik, damit syncStage hier nichts bewegt.
+export function stagePictogram(entry, { fit = false, still = false } = {}) {
   const id = entry ? entry.id : '';
   const box = fit ? fittedViewBox(entry) : null;
   const svg = box ? startImage(entry).replace(VIEW, box) : startImage(entry);
+  if (still) return `<div class="stage__pik stage__pik--still" aria-hidden="true">${svg}</div>`;
   return `<div class="stage__pik" data-stage-pik="${String(id).replace(/[^\w-]/g, '')}" aria-hidden="true">${svg}</div>`;
 }
 

@@ -53,7 +53,8 @@ export function render(view, { exerciseId }) {
   const s = exerciseSettings(view.data, view.catalog, entry.id);
   const chip = displayChip(entry.chip);
   const wmode = weightMode(view.data, view.catalog, entry.id);
-  const bodyweight = !hasWeight(entry);
+  // Zusatzgewicht nur bei Körpergewicht und Klimmzugstange; beim Band zählt die Bandstärke (Notiz).
+  const bodyweight = !hasWeight(entry) && entry.chip !== 'Widerstandsband';
   const ladder = wmode !== 'none'
     ? `<div class="ladder">${s.ladder
         .map(

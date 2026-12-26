@@ -1,20 +1,23 @@
 // Hilfen rund um den Übungs-Katalog (AD-7). Der Katalog (Inhalt von catalog.json)
 // wird immer als Argument hereingereicht; der Kern liest nie selbst Dateien.
 
-// Anzeigereihenfolge der Gruppen.
-export const GROUPS = Object.freeze(['Maschinen', 'Kabelzug', 'Bank & Rack', 'Körpergewicht', 'Kurzhantel']);
+// Anzeigereihenfolge der Gruppen. „Heimgeräte“ (0.41.0): Klimmzugstange, Widerstandsband, Kettlebell.
+export const GROUPS = Object.freeze(['Maschinen', 'Kabelzug', 'Bank & Rack', 'Körpergewicht', 'Kurzhantel', 'Heimgeräte']);
 
 const BODYWEIGHT = 'Körpergewicht';
+// Geräte ohne Gewicht in kg: am Klimmzug zählt das Körpergewicht, beim Band die Bandstärke.
+const NO_WEIGHT_CHIPS = Object.freeze([BODYWEIGHT, 'Klimmzugstange', 'Widerstandsband']);
 
 export function findExercise(catalog, id) {
   if (!Array.isArray(catalog)) return undefined;
   return catalog.find((entry) => entry && entry.id === id);
 }
 
-// Übungen ohne Gewicht: Gruppe „Körpergewicht“ sowie Einträge mit Chip „Körpergewicht“.
+// Übungen ohne Gewicht: Gruppe „Körpergewicht“ sowie Einträge mit Chip „Körpergewicht“,
+// „Klimmzugstange“ oder „Widerstandsband“ (Zusatzgewicht wahlweise, siehe weightMode).
 export function hasWeight(entry) {
   if (!entry) return true;
-  return !(entry.grp === BODYWEIGHT || entry.chip === BODYWEIGHT);
+  return !(entry.grp === BODYWEIGHT || NO_WEIGHT_CHIPS.includes(entry.chip));
 }
 
 // Körpergewicht-Übungen, die man wahlweise mit Zusatzgewicht macht (z. B. Scheibe vor der Brust),
@@ -22,10 +25,15 @@ export function hasWeight(entry) {
 export const OPTIONAL_WEIGHT_DEFAULTS = Object.freeze({ hyper: Object.freeze([10, 15]), 'russian-twist': Object.freeze([4, 6, 8]) });
 
 // Halteübungen (Modus Sekunden) und ihr Standard-Ziel.
-export const HOLD_DEFAULTS = Object.freeze({ plank: 60, seitstuetz: 30, 'hollow-hold': 30 });
+export const HOLD_DEFAULTS = Object.freeze({ plank: 60, seitstuetz: 30, 'hollow-hold': 30, baerenstand: 20, 'seitstuetz-knie': 30 });
 
-// Abweichendes Standard-Ziel (Wdh.) für Core-Übungen, die man üblicherweise mit mehr Wiederholungen macht.
-export const TARGET_DEFAULTS = Object.freeze({ 'russian-twist': 20, bergsteiger: 20, 'fahrrad-crunch': 20, beinschere: 20, 'reverse-crunch': 12, superman: 12 });
+// Abweichendes Standard-Ziel (Wdh.): Core-Übungen, die man üblicherweise mit mehr Wiederholungen macht;
+// Heim-Übungen (0.41.0): Waden, hintere Schulter, Band und Swing mehr, Klimmzüge weniger; Core-Plan (0.41.1): Beine senken, Plank mit Beinheben.
+export const TARGET_DEFAULTS = Object.freeze({
+  'russian-twist': 20, bergsteiger: 20, 'fahrrad-crunch': 20, beinschere: 20, 'reverse-crunch': 12, superman: 12, 'fersen-tippen': 20, 'hueftheben-marsch': 12, 'schulter-tippen': 20, 'knie-ellbogen-stand': 20,
+  'wadenheben-stehend': 15, 'reverse-flys-vorgebeugt': 12, 'trizeps-ueberkopf-kniend': 12, klimmzug: 6, 'band-rudern': 12, 'band-face-pull': 15, 'band-latzug': 12, 'kettlebell-swing': 15,
+  'beine-senken': 12, 'plank-beinheben': 12,
+});
 
 // Standard-Ziel einer Übung: 3 × 10 Wiederholungen; Halteübungen in Sekunden.
 // extraWeight: Körpergewicht-Übung mit wahlweisem Zusatzgewicht (Gewichtsfeld, leer = ohne Gewicht).

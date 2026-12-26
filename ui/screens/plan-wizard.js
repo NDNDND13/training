@@ -1,7 +1,8 @@
-// Plan-Assistent (#/assistent) und Vorschlag (#/assistent/vorschlag): Ziele, Tage, Dauer und Ort wählen,
-// dann zeigt die App die vollständigen Pläne mit Begründung; „Pläne übernehmen“ legt sie als Studio-Pläne an.
+// Plan-Assistent (#/assistent) und Vorschlag (#/assistent/vorschlag): Ziele, Tage, Dauer und Ort wählen
+// (zu Hause zusätzlich die Ausstattung, einmal eingeben – sie bleibt gemerkt), dann zeigt die App die
+// vollständigen Pläne mit Begründung; „Pläne übernehmen“ legt sie als Studio-Pläne an.
 
-import { GOALS, DAYS, MINUTES, LOCATIONS, MUSCLES, generatePlans, explainPlan, SAFETY_NOTES } from '../../domain/plan-generator.js';
+import { GOALS, DAYS, MINUTES, LOCATIONS, EQUIPMENT, MUSCLES, generatePlans, explainPlan, availableEquipment, effectiveEquipment, SAFETY_NOTES } from '../../domain/plan-generator.js';
 import { findExercise, exerciseSettings } from '../../domain/exercises.js';
 import { PLANS_ROUTE, WIZARD_ROUTE, PROPOSAL_ROUTE, sanitizeWizard } from '../../domain/ui-state.js';
 import { memo } from '../../domain/memo.js';
@@ -20,6 +21,21 @@ export function render(view) {
   const days = DAYS.map((d) => choice('ui.wizardSet', `data-field="days" data-value="${d}"`, w.days === d, `${d}×`)).join('');
   const minutes = MINUTES.map((m) => choice('ui.wizardSet', `data-field="minutes" data-value="${m}"`, w.minutes === m, `${m} Min.`)).join('');
   const places = LOCATIONS.map((l) => choice('ui.wizardSet', `data-field="location" data-value="${l.key}"`, w.location === l.key, l.label)).join('');
+  // Was ein anderes Gerät mit abdeckt (verstellbare Bank = auch flache Bank), steht als enthalten da.
+  const have = effectiveEquipment(w.equipment);
+  const gear = availableEquipment(view.catalog)
+    .map((e) =>
+      !w.equipment.includes(e.key) && have.has(e.key)
+        ? `<button type="button" class="wizard-choice wizard-choice--on" disabled aria-pressed="true">${check(true)}${escapeHtml(e.label)} <span class="wizard-hint">(in der verstellbaren Bank enthalten)</span></button>`
+        : choice('ui.wizardToggleEquipment', `data-item="${e.key}"`, w.equipment.includes(e.key), e.label)
+    )
+    .join('');
+  const homeSetup =
+    w.location === 'home'
+      ? `<h2 class="section-title">Ihre Ausstattung zu Hause</h2>` +
+        `<p class="wizard-note">Tippen Sie an, was Sie haben. Übungen mit dem eigenen Körpergewicht und eine Matte gehen immer. Die App merkt sich Ihre Auswahl auf diesem Gerät.</p>` +
+        `<div class="wizard-list">${gear}</div>`
+      : '';
   const shortTime = w.days === 2 && w.minutes === 45 ? '<p class="sheet__hint">Bei 2 × 45 Minuten reicht die Zeit nicht für alle Muskeln. Empfohlen: 60 Minuten oder 3 Tage.</p>' : '';
   return (
     `<button type="button" class="back-link" data-action="ui.navigate" data-route="${PLANS_ROUTE}">‹ Pläne</button>` +
@@ -28,7 +44,7 @@ export function render(view) {
     `<h2 class="section-title">Was möchten Sie erreichen? <span class="wizard-hint">(höchstens 2 – ein drittes ersetzt das erste)</span></h2><div class="wizard-list">${goals}</div>` +
     `<h2 class="section-title">Wie oft pro Woche?</h2><div class="wizard-row wizard-row--4">${days}</div>` +
     `<h2 class="section-title">Wie lange pro Training?</h2><div class="wizard-row wizard-row--3">${minutes}</div>${shortTime}` +
-    `<h2 class="section-title">Wo trainieren Sie?</h2><div class="wizard-list">${places}</div>` +
+    `<h2 class="section-title">Wo trainieren Sie?</h2><div class="wizard-row wizard-row--2">${places}</div>${homeSetup}` +
     `<button type="button" class="button-continue wizard-go" data-action="ui.navigate" data-route="${PROPOSAL_ROUTE}">Plan erstellen</button></section>`
   );
 }
@@ -70,6 +86,13 @@ function keptGoals(view, result) {
   });
 }
 
+// Kopfzeile: „Studio“, „Zu Hause: Kurzhanteln, flache Hantelbank“ oder „Zu Hause ohne Geräte“.
+export function setupText(result) {
+  if (result.location !== 'home') return 'Studio';
+  const names = result.equipment.map((k) => EQUIPMENT.find((e) => e.key === k)?.name).filter(Boolean);
+  return names.length ? `Zu Hause: ${names.join(', ')}` : 'Zu Hause ohne Geräte';
+}
+
 export function renderProposal(view) {
   const w = sanitizeWizard(view.ui && view.ui.wizard);
   const back = `<button type="button" class="back-link" data-action="ui.navigate" data-route="${WIZARD_ROUTE}">‹ Ändern</button>`;
@@ -95,6 +118,7 @@ export function renderProposal(view) {
   return (
     `${back}<section class="screen" aria-labelledby="screen-title"><h1 class="title" id="screen-title">Ihr Vorschlag</h1>` +
     `<p class="meta">${escapeHtml(goalNames.length ? goalNames.join(' · ') : 'Allgemein fit')} · ${result.days}× pro Woche · ${result.minutes} Min.</p>` +
+    `<p class="meta proposal-setup">${escapeHtml(setupText(result))}</p>` +
     `<div class="explain"><h2 class="explain__title">Warum dieser Plan</h2>${explainPlan(result).map((l) => `<p class="explain__line">${escapeHtml(l)}</p>`).join('')}</div>` +
     notes +
     result.plans.map((p) => planBlock(view, p, kept)).join('') +
@@ -102,7 +126,7 @@ export function renderProposal(view) {
     `<p class="sheet__hint">Gelb = Ihr Ziel. Gezählt: Hauptmuskel ein Satz, mitarbeitender Muskel ein halber.</p>` +
     (result.plans.length && result.plans.every((p) => p.items.length)
       ? `<button type="button" class="button-continue wizard-go" data-action="adoptPlans">Pläne übernehmen</button>${keptNote}${dupNote}`
-      : `<p class="proposal-note">Für diese Auswahl findet die App keinen vollständigen Plan. Bitte Ort oder Tage ändern.</p>`) +
+      : `<p class="proposal-note">Für diese Auswahl findet die App keinen vollständigen Plan. Bitte Ort, Ausstattung oder Tage ändern.</p>`) +
     `<div class="explain"><h2 class="explain__title">Bitte beachten</h2><ul class="explain__list">${SAFETY_NOTES.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul></div>` +
     `</section>`
   );

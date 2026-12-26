@@ -6,6 +6,7 @@ import { findExercise, exerciseSettings, hasWeight, weightMode, defaultSettings 
 import { runningTraining, reconcile, setsOf, dropEmptyExtras, isEmptyTraining } from './training.js';
 import { localDay } from './dates.js';
 import { parseBackup, restoredData } from './backup.js';
+import { corePlanDone, corePlanRestart, corePlanStepBack } from './core-plan.js';
 
 const PLAN_KINDS = Object.freeze(['studio', 'home']);
 
@@ -490,6 +491,10 @@ function adoptPlans(data, args = {}, ctx = {}) {
 }
 
 export const actions = Object.freeze({
+  // 4-Wochen-Core-Plan des Coachs (data.corePlan, Regeln in core-plan.js)
+  corePlanDone,
+  corePlanRestart,
+  corePlanStepBack,
   adoptPlans,
   setExtraWeight,
   deleteTraining,

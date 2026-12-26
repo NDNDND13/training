@@ -3,7 +3,10 @@
 import { runningTraining } from './training.js';
 import { stepWeight, projectedSets, MAX_TILES } from './entry.js';
 import { timerState } from './timer.js';
-import { findProgram, sessionTimeline, stateAt, sessionElapsed } from './coach.js';
+import { findProgram, sessionTimeline, sessionElapsed, backTarget, skipTarget } from './coach.js';
+import { CORE_OUTCOMES } from './core-plan.js';
+import { validRef } from './core-plan.js';
+import { EQUIPMENT, resolveLocation } from './plan-generator.js';
 
 export const DEFAULT_ROUTE = '#/start';
 export const PLANS_ROUTE = '#/plaene';
@@ -209,6 +212,13 @@ function sanitizeSheet(raw) {
     if (!Number.isInteger(sets) || !Number.isInteger(target)) return null;
     return { kind: 'sheet', sheet: 'goal', exerciseId: raw.exerciseId, sets, target, mode };
   }
+  // Coach, 4-Wochen-Core-Plan: Übungen einer Einheit bzw. Wahl einer Einheit der laufenden Woche.
+  if (raw.sheet === 'core-session') {
+    const level = Number(raw.level);
+    const week = Number(raw.week);
+    return validRef(level, week, raw.session) ? { kind: 'sheet', sheet: 'core-session', level, week, session: raw.session } : null;
+  }
+  if (raw.sheet === 'core-week') return { kind: 'sheet', sheet: 'core-week' };
   if (raw.sheet === 'note' && typeof raw.exerciseId === 'string' && raw.exerciseId) {
     return { kind: 'sheet', sheet: 'note', exerciseId: raw.exerciseId };
   }
@@ -290,7 +300,26 @@ export function restoreUi(raw) {
   if (raw.coach !== undefined) restored.coach = sanitizeCoach(raw.coach);
   if (raw.coachVoice !== undefined) restored.coachVoice = raw.coachVoice !== false;
   if (raw.coachExtras !== undefined) restored.coachExtras = raw.coachExtras !== false;
+  if (raw.coachVoiceName !== undefined) restored.coachVoiceName = sanitizeVoiceName(raw.coachVoiceName);
+  if (raw.coachMoreVoices !== undefined) restored.coachMoreVoices = raw.coachMoreVoices === true;
   return restored;
+}
+
+// Name einer Stimme (gemerkt wie coachVoice); ob es sie auf dem Gerät gibt, entscheidet chooseVoiceName.
+export function sanitizeVoiceName(raw) {
+  return typeof raw === 'string' && raw.trim() && raw.length <= 120 ? raw : null;
+}
+
+// Sprung in der Coach-Einheit: die Startzeit wird so verschoben, dass die vergangene Zeit auf dem Ziel steht.
+function coachJump(ui, ctx, targetOf) {
+  const c = ui.coach;
+  if (!c || typeof ctx.now !== 'number') return ui;
+  const tl = sessionTimeline(c);
+  if (!tl) return ui;
+  const elapsed = sessionElapsed(c, ctx.now);
+  const target = targetOf(tl, elapsed);
+  if (target === null || target === elapsed) return ui;
+  return { ...ui, coach: { ...c, startedAt: c.startedAt + elapsed - target } };
 }
 
 // Coach-Sitzung (AD-5): gemerkt werden nur Programm, Aufwärmen/Dehnen (beim Start gewählt), Startzeit und
@@ -299,19 +328,24 @@ export function sanitizeCoach(raw) {
   if (!raw || typeof raw !== 'object' || !findProgram(raw.programKey)) return null;
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   if (num(raw.startedAt) === null) return null;
-  return { programKey: raw.programKey, extras: raw.extras === true, startedAt: raw.startedAt, pausedAt: num(raw.pausedAt), pausedTotal: num(raw.pausedTotal) ?? 0 };
+  const out = { programKey: raw.programKey, extras: raw.extras === true, startedAt: raw.startedAt, pausedAt: num(raw.pausedAt), pausedTotal: num(raw.pausedTotal) ?? 0 };
+  if (num(raw.run) !== null) out.run = raw.run;
+  if (CORE_OUTCOMES.includes(raw.outcome)) out.outcome = raw.outcome;
+  return out;
 }
 
-// Eingaben des Plan-Assistenten (AD-5, nur Bildschirm): Ziele (höchstens 2), Tage, Minuten, Ort.
+// Eingaben des Plan-Assistenten (AD-5, nur Bildschirm): Ziele (höchstens 2), Tage, Minuten, Ort und
+// Ausstattung zu Hause (0.39.0; bleibt auch bei „Studio“ gemerkt, damit Nik sie nur einmal eingibt).
+// Alte Orte: 'home-db' = zu Hause mit Kurzhanteln und Bank, 'home-bw' = zu Hause ohne Geräte.
 export const WIZARD_GOALS = Object.freeze(['breiter', 'arme', 'brust', 'schultern', 'beine', 'ruecken', 'core', 'fit']);
-export const WIZARD_DEFAULT = Object.freeze({ goals: [], days: 3, minutes: 60, location: 'studio' });
+export const WIZARD_DEFAULT = Object.freeze({ goals: [], days: 3, minutes: 60, location: 'studio', equipment: Object.freeze([]) });
 export function sanitizeWizard(raw) {
   const w = raw && typeof raw === 'object' ? raw : {};
   const goals = Array.isArray(w.goals) ? [...new Set(w.goals.filter((g) => WIZARD_GOALS.includes(g)))].slice(0, 2) : [];
   const days = [2, 3, 4, 5].includes(w.days) ? w.days : WIZARD_DEFAULT.days;
   const minutes = [45, 60, 75].includes(w.minutes) ? w.minutes : WIZARD_DEFAULT.minutes;
-  const location = ['studio', 'home-db', 'home-bw'].includes(w.location) ? w.location : WIZARD_DEFAULT.location;
-  return { goals, days, minutes, location };
+  const { location, equipment } = resolveLocation(w.location, w.equipment);
+  return { goals, days, minutes, location, equipment };
 }
 
 // Schrittweite der Sekunden; das Gewicht folgt stepWeight mit der Leiter (AD-13).
@@ -390,7 +424,8 @@ export const uiActions = Object.freeze({
     if (typeof ctx.now !== 'number') throw new TypeError('ui.coachStart: now fehlt');
     if (!findProgram(args.programKey)) throw new TypeError('ui.coachStart: unbekanntes Programm');
     const extras = ui.coachExtras !== false;
-    return { ...ui, route: COACH_RUN_ROUTE, overlay: null, coach: { programKey: args.programKey, extras, startedAt: ctx.now, pausedAt: null, pausedTotal: 0 } };
+    // run: Startzeit, die Zurück/Vor nicht verschieben (eine Plan-Einheit zählt je Sitzung nur einmal)
+    return { ...ui, route: COACH_RUN_ROUTE, overlay: null, coach: { programKey: args.programKey, extras, startedAt: ctx.now, pausedAt: null, pausedTotal: 0, run: ctx.now } };
   },
   'ui.coachPause'(ui, args = {}, ctx = {}) {
     const c = ui.coach;
@@ -402,22 +437,34 @@ export const uiActions = Object.freeze({
     if (!c || c.pausedAt === null || typeof ctx.now !== 'number') return ui;
     return { ...ui, coach: { ...c, pausedAt: null, pausedTotal: c.pausedTotal + (ctx.now - c.pausedAt) } };
   },
-  // Weiter zum nächsten Abschnitt (Pause bzw. nächste Übung): die Startzeit rückt vor.
+  // Vor: weiter zum nächsten Abschnitt (Pause bzw. nächste Übung): die Startzeit rückt vor. Angehalten
+  // bleibt angehalten (der Bildschirm zeigt den neuen Abschnitt).
   'ui.coachSkip'(ui, args = {}, ctx = {}) {
+    return coachJump(ui, ctx, skipTarget);
+  },
+  // Zurück: an den Anfang des Abschnitts (läuft er länger als 3 s), sonst an den Anfang des vorigen.
+  'ui.coachBack'(ui, args = {}, ctx = {}) {
+    return coachJump(ui, ctx, backTarget);
+  },
+  // 4-Wochen-Core-Plan: was das Zählen dieser Sitzung bewirkt hat (für den Fertig-Bildschirm, 0.42.1).
+  'ui.coachOutcome'(ui, args = {}) {
     const c = ui.coach;
-    if (!c || typeof ctx.now !== 'number') return ui;
-    const tl = sessionTimeline(c);
-    if (!tl) return ui;
-    const st = stateAt(tl, sessionElapsed(c, ctx.now));
-    if (st.done) return ui;
-    const jump = st.segment.end - sessionElapsed(c, ctx.now);
-    return { ...ui, coach: { ...c, startedAt: c.startedAt - jump } };
+    if (!c || !CORE_OUTCOMES.includes(args.outcome) || (args.run !== undefined && args.run !== c.run) || c.outcome === args.outcome) return ui;
+    return { ...ui, coach: { ...c, outcome: args.outcome } };
   },
   'ui.coachStop'(ui) {
     return { ...ui, coach: null, route: COACH_ROUTE, overlay: null };
   },
   'ui.coachVoice'(ui, args = {}) {
     return { ...ui, coachVoice: args.on === true || args.on === 'true' };
+  },
+  // Gewählte Stimme (Name aus der Stimmenliste); leer = automatisch die beste.
+  'ui.coachVoiceName'(ui, args = {}) {
+    return { ...ui, coachVoiceName: sanitizeVoiceName(args.name) };
+  },
+  // Stimmenliste: einfache Effekt-Stimmen (Eloquence) zeigen oder ausblenden (nur Anzeige, AD-5).
+  'ui.coachMoreVoices'(ui, args = {}) {
+    return { ...ui, coachMoreVoices: args.on === true || args.on === 'true' };
   },
   // Aufwärmen und Dehnen: Mit | Ohne (gilt für die nächste Einheit).
   'ui.coachExtras'(ui, args = {}) {
@@ -430,6 +477,14 @@ export const uiActions = Object.freeze({
     if (!WIZARD_GOALS.includes(g)) throw new TypeError('ui.wizardToggleGoal: unbekanntes Ziel');
     const goals = w.goals.includes(g) ? w.goals.filter((x) => x !== g) : [...w.goals, g].slice(-2);
     return { ...ui, wizard: { ...w, goals } };
+  },
+  // Plan-Assistent: ein Gerät der Ausstattung zu Hause an/aus.
+  'ui.wizardToggleEquipment'(ui, args = {}) {
+    const w = sanitizeWizard(ui.wizard);
+    const item = String(args.item ?? '');
+    if (!EQUIPMENT.some((e) => e.key === item)) throw new TypeError('ui.wizardToggleEquipment: unbekanntes Gerät');
+    const list = w.equipment.includes(item) ? w.equipment.filter((k) => k !== item) : [...w.equipment, item];
+    return { ...ui, wizard: sanitizeWizard({ ...w, equipment: list }) };
   },
   // Plan-Assistent: Tage, Minuten oder Ort setzen.
   'ui.wizardSet'(ui, args = {}) {

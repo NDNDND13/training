@@ -4,6 +4,7 @@
 import { SCHEMA_VERSION } from './data.js';
 import { migrate } from './migrate.js';
 import { localDay, dayToMs } from './dates.js';
+import { validCorePlan } from './core-plan.js';
 
 export const BACKUP_FORMAT = 'trainings-app-sicherung';
 export const REMIND_DAYS = 7;
@@ -63,7 +64,9 @@ export function validShape(d) {
   const exercisesOk = d.exercises === undefined || (isObj(d.exercises) && Object.values(d.exercises).every(exOk));
   const settingsOk = d.settings === undefined || (isObj(d.settings) && (d.settings.wakeMode === undefined || d.settings.wakeMode === 'auto' || d.settings.wakeMode === 'on') &&
       (d.settings.lastBackupAt === undefined || d.settings.lastBackupAt === null || isNum(d.settings.lastBackupAt)));
-  return plansOk && trainingsOk && checksOk && goalsOk && exercisesOk && settingsOk;
+  // Fortschritt im 4-Wochen-Core-Plan (seit 0.41.1, wahlweise): Stufe, Woche, Einheiten, Verlauf mit Bereichen.
+  const corePlanOk = validCorePlan(d.corePlan);
+  return plansOk && trainingsOk && checksOk && goalsOk && exercisesOk && settingsOk && corePlanOk;
 }
 
 // Liest den Text einer Datei: { ok: true, exportedAt, data, summary } oder { ok: false, reason: 'invalid'|'newer' }.

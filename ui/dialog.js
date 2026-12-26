@@ -5,15 +5,48 @@
 import { escapeHtml, formatKg } from './format.js';
 import { runningTraining, doneCount, plannedExerciseIds, isEmptyTraining } from '../domain/training.js';
 import { weekdayShort } from '../domain/dates.js';
+import { findProgram, sessionTimeline, sessionElapsed, circuitEnd } from '../domain/coach.js';
+import { corePlanOf, stepBackTarget, coreSessionName } from '../domain/core-plan.js';
+
+// Läuft eine Plan-Einheit, deren Zirkel noch nicht fertig ist? (dann: „Beenden und als erledigt zählen“)
+function openPlanSession(view) {
+  const c = view.ui && view.ui.coach;
+  const program = c ? findProgram(c.programKey) : null;
+  if (!program || !program.plan) return null;
+  const done = sessionElapsed(c, view.now ?? c.pausedAt ?? c.startedAt) >= circuitEnd(sessionTimeline(c));
+  return { plan: program.plan, done };
+}
 
 // Je Dialog: (overlay, view) → { title, body, safe, danger }.
 const DIALOGS = {
-  'coach-stop': () => ({
-    title: 'Einheit beenden?',
-    body: 'Die Einheit wird nicht gespeichert.',
-    safe: 'Weitermachen',
-    danger: 'Beenden',
+  'coach-stop': (o, view) => {
+    const p = openPlanSession(view);
+    if (!p) return { title: 'Einheit beenden?', body: 'Die Einheit wird nicht gespeichert.', safe: 'Weitermachen', danger: 'Beenden' };
+    if (p.done) return { title: 'Einheit beenden?', body: `Einheit ${p.plan.session} ist schon als geschafft gezählt.`, safe: 'Weitermachen', danger: 'Beenden' };
+    return {
+      title: 'Einheit beenden?',
+      body: 'Sonst zählt sie nicht für den Plan. Fast alles geschafft, auch mit leichteren Varianten? Dann zählen Sie sie ruhig.',
+      safe: 'Weitermachen',
+      danger: 'Beenden, nicht zählen',
+      extra: 'Beenden und als geschafft zählen',
+    };
+  },
+  'core-restart': () => ({
+    title: 'Plan neu beginnen?',
+    body: 'Sie starten wieder mit Woche 1 · Einheit A. Die Haken in der Übersicht verschwinden.',
+    safe: 'Behalten',
+    danger: 'Neu beginnen',
   }),
+  'core-step-back': (o, view) => {
+    const cp = corePlanOf(view.data);
+    const t = stepBackTarget(view.data);
+    return {
+      title: t.week < cp.week ? 'Eine Woche zurück?' : `Woche ${t.week} neu beginnen?`,
+      body: `Weiter geht es mit ${coreSessionName(t.level, t.week, 'A')}. Nach einer Pause ist das schonender.`,
+      safe: 'Wie geplant weiter',
+      danger: t.week < cp.week ? 'Eine Woche zurück' : 'Neu beginnen',
+    };
+  },
   'replace-data': (o) => {
     const d = new Date(Number(o.exportedAt));
     const date = Number.isNaN(d.getTime()) ? '' : ` vom ${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
@@ -118,12 +151,14 @@ export function renderDialog(overlay, view) {
   const flip = overlay.flip === true;
   const top = flip ? overlay.anchorY + SAFE_CENTER : overlay.anchorY - SAFE_CENTER;
   const safe = `<button type="button" class="button-continue dialog__safe" data-action="ui.closeOverlay">${escapeHtml(d.safe)}</button>`;
+  // Zweite zerstörende Wahl (z. B. „Beenden und als geschafft zählen“): noch weiter weg vom sicheren Knopf.
+  const extra = d.extra ? `<button type="button" class="button-outline dialog__danger dialog__extra" data-action="confirmDialog" data-choice="extra">${escapeHtml(d.extra)}</button>` : '';
   const danger = `<button type="button" class="button-outline dialog__danger" data-action="confirmDialog">${escapeHtml(d.danger)}</button>`;
   const text =
     `<div class="dialog__text"><h2 class="dialog__title" id="dialog-title">${escapeHtml(d.title)}</h2>` +
     (d.body ? `<p class="dialog__body">${escapeHtml(d.body)}</p>` : '') +
     `</div>`;
-  const inner = flip ? text + danger + safe : safe + danger + text;
+  const inner = flip ? text + extra + danger + safe : safe + danger + extra + text;
   return (
     `<div class="scrim scrim--dialog" data-action="ui.closeOverlay"></div>` +
     `<div class="dialog${flip ? ' dialog--flip' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" data-top="${Math.round(top)}">${inner}</div>`

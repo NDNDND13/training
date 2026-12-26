@@ -85,6 +85,7 @@
   --fs-coach-digits: 96px;
   --fs-coach-phase: 26px;
   --coach-stage-height: 176px;
+  --coach-button-height: 72px;
   --fs-explain: 21px;
 }
 
@@ -2461,6 +2462,18 @@ button.set-tile {
   grid-template-columns: repeat(3, 1fr);
 }
 
+.wizard-row--2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* Ausstattung zu Hause: kurzer Hinweis über der Liste */
+.wizard-note {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-label);
+  line-height: 1.35;
+  color: var(--ink-secondary);
+}
+
 .wizard-choice {
   min-height: 56px;
   padding: var(--space-2) var(--space-4);
@@ -2799,21 +2812,121 @@ button.set-tile {
   min-width: 0;
 }
 
+/* Steuerung: Zurück | Pause/Weiter | Vor – drei gleich breite Knöpfe in einer Reihe. */
 .coach-buttons {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
   margin-top: var(--space-2);
 }
 
 .coach-buttons__main {
+  height: var(--coach-button-height);
+  padding: 0 var(--space-1);
+}
+
+.coach-buttons__jump {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  height: var(--coach-button-height);
+  padding: 0 var(--space-1);
+  line-height: 1;
+}
+
+.coach-buttons__label {
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+/* Kopf (Phase, Überschrift, „Als Nächstes“) und Bedienfeld: auf dem Telefon ohne eigene Box, damit das
+   Bild den freien Platz der Spalte bekommt; auf dem iPad quer die rechte Spalte (siehe unten). */
+.coach-head,
+.coach-panel {
+  display: contents;
+}
+
+/* Pause und Vorlauf: die nächste Übung als ruhiges, gedämpftes Startbild (kein gelber Rahmen, keine
+   Bewegung) – damit keine Übung zweimal hintereinander zu laufen scheint. */
+.coach-next {
+  margin: 0;
+  font-size: var(--fs-list-title);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.coach-next b {
+  color: var(--ink-primary);
+  font-weight: 800;
+}
+
+/* darf kleiner werden als das Übungsbild: angehalten steht hier zusätzlich der Stimmen-Schalter */
+.coach-stage--next {
+  flex-basis: 100px;
+  min-height: 100px;
+  background: var(--surface-card-done);
+}
+
+.coach-stage--next .stage__pik {
+  width: 72%;
+  margin: 0 auto;
+  opacity: 0.45;
+}
+
+/* Stimmenwahl auf dem Coach-Reiter */
+.coach-voice-option {
+  height: auto;
+  min-height: 56px;
+  padding: var(--space-2);
+  white-space: normal;
+  text-align: left;
+}
+
+.coach-voice-option__tag {
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+
+.coach-voice-test {
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.coach-voice-more {
+  width: 100%;
+  min-height: 56px;
+  margin-top: var(--space-2);
+}
+
+/* Keine Sprachausgabe bzw. keine deutsche Stimme: schlichter Hinweis statt Liste */
+.coach-no-voice {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  color: var(--ink-secondary);
+}
+
+/* Fertig: Zurück (grau, kleiner) | Fertig (gelb, Hauptaktion) */
+.coach-done__buttons {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.coach-run--done .coach-done__buttons .button-continue {
+  margin-top: 0;
+}
+
+.coach-done__back {
   height: 72px;
 }
 
-.coach-buttons__skip {
-  width: 100%;
-  height: 72px;
-  padding: 0 var(--space-2);
+.coach-done__note {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
 }
 
 .coach-done__text {
@@ -2836,4 +2949,513 @@ button.set-tile {
   display: block;
   font-weight: 400;
   color: var(--accent);
+}
+
+/* 4-Wochen-Core-Plan (Coach-Reiter): große Karte „Heute“ und Übersicht 4 × 4. Zustände über Form und
+   Text (✓ gefüllt, „nächste“ mit dickem Rahmen, offen leer) – nie über die Farbe allein. */
+.core-plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.core-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  border: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+}
+
+.core-card p {
+  margin: 0;
+}
+
+.core-card__label {
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.core-card__title {
+  margin: 0;
+  font-size: var(--fs-plan-name);
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.core-card__focus {
+  font-size: var(--fs-section);
+  color: var(--ink-secondary);
+}
+
+.core-card__banner {
+  padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+.core-card__pause {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: var(--border) dashed var(--outline);
+  border-radius: var(--radius-md);
+}
+
+.core-card__hint {
+  font-size: var(--fs-label);
+}
+
+.core-card__back {
+  width: 100%;
+  height: auto;
+  min-height: 56px;
+  white-space: normal;
+}
+
+.core-card__start {
+  height: var(--button-primary-height);
+  margin-top: var(--space-2);
+  font-size: var(--fs-button-xl);
+}
+
+.core-card__more {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.core-card__more .button-outline {
+  height: auto;
+  min-height: 56px;
+  padding: var(--space-1) var(--space-2);
+  white-space: normal;
+}
+
+.core-overview {
+  padding: var(--space-4) var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.core-overview__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-section);
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.core-week + .core-week {
+  margin-top: var(--space-3);
+}
+
+.core-week__label {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.core-week--now .core-week__label {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.core-week__cells {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.core-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 68px;
+  padding: 0;
+  border: var(--border) solid var(--outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-base);
+  color: var(--ink-secondary);
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.core-cell__key {
+  font-size: var(--fs-list-title);
+  font-weight: 800;
+}
+
+.core-cell__mark {
+  min-height: 22px;
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+/* geschafft: gefüllte Fläche mit Häkchen */
+.core-cell--done {
+  border-color: var(--ink-secondary);
+  background: var(--ink-secondary);
+  color: var(--ink-on-accent);
+}
+
+/* als Nächstes: dicker gelber Rahmen und das Wort „nächste“ */
+.core-cell--next {
+  border: 4px solid var(--accent);
+  background: var(--surface-card);
+  color: var(--ink-primary);
+}
+
+.core-cell--next .core-cell__mark {
+  font-weight: 400;
+}
+
+.core-legend {
+  margin: var(--space-3) 0 0;
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.core-restart {
+  width: 100%;
+  height: 56px;
+  margin-top: var(--space-3);
+}
+
+/* Blatt einer Einheit: Schwerpunkt, Zeiten, Übungen mit Bild */
+.core-sheet__focus,
+.core-sheet__meta,
+.core-sheet__status {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.core-sheet__focus b,
+.core-sheet__status {
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+.core-sheet__start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.core-sheet__start .sheet__hint {
+  margin: 0;
+}
+
+.core-ex-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.core-ex {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-control);
+}
+
+.core-ex__name {
+  font-size: var(--fs-label);
+}
+
+.core-ex__hint {
+  color: var(--ink-secondary);
+}
+
+.core-pick {
+  height: auto;
+  min-height: 64px;
+  padding: var(--space-2) var(--space-3);
+  white-space: normal;
+  text-align: left;
+}
+
+.core-pick--done {
+  color: var(--ink-secondary);
+}
+
+.core-pick__tag {
+  font-weight: 400;
+  color: var(--ink-secondary);
+}
+
+/* Fertig-Bildschirm einer Plan-Einheit */
+.coach-done__plan {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-metric);
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.coach-done__next {
+  margin: 0 0 var(--space-4);
+  font-size: var(--fs-list-title);
+  color: var(--ink-secondary);
+}
+
+.coach-done__next b {
+  color: var(--ink-primary);
+}
+
+/* Dialog „Einheit beenden?“ einer Plan-Einheit: zweite Wahl „als geschafft zählen“ */
+.dialog__danger {
+  height: auto;
+  min-height: 56px;
+  white-space: normal;
+}
+
+.dialog .dialog__extra {
+  margin-top: var(--space-3);
+}
+
+.dialog--flip .dialog__extra {
+  margin-top: 0;
+  margin-bottom: var(--space-3);
+}
+
+/* iPad (Coach): mittige Spalte, größere Ziffern, größeres Bild; Telefon unverändert (Breite unter 700 px).
+   min-height: 600px – ein iPhone quer (z. B. 852 × 393) ist zwar breit, aber niedrig: dort gilt das
+   Querformat-Layout fürs Telefon weiter unten, nie die iPad-Regeln. */
+@media (min-width: 700px) and (min-height: 600px) {
+  .coach-home {
+    max-width: 680px;
+    margin: 0 auto;
+  }
+
+  .page > .coach-top,
+  .page > .coach-run {
+    width: 100%;
+    max-width: 760px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .coach-run,
+  .coach-top {
+    --fs-title: 40px;
+    --fs-coach-digits: 150px;
+    --fs-coach-phase: 30px;
+    --fs-section: 28px;
+    --fs-label: 24px;
+    --fs-list-title: 28px;
+    --fs-button: 30px;
+    --coach-button-height: 96px;
+    --coach-stage-height: 240px;
+  }
+
+  .coach-run {
+    gap: var(--space-4);
+  }
+
+  .coach-stage {
+    max-height: 640px;
+  }
+
+  .coach-buttons__jump svg {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* iPad quer: zwei Spalten – links das Bild, rechts Phase, Name, Zeit, Hinweis und Knöpfe. */
+@media (min-width: 900px) and (min-height: 600px) and (orientation: landscape) {
+  .page > .coach-top,
+  .page > .coach-run {
+    max-width: 1120px;
+  }
+
+  .coach-run:not(.coach-run--done) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: var(--space-7);
+    row-gap: var(--space-4);
+  }
+
+  .coach-run:not(.coach-run--done) {
+    --fs-coach-digits: 132px;
+  }
+
+  .coach-run .coach-stage {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    min-height: 0;
+    max-height: none;
+  }
+
+  /* Pause und Vorlauf: das Bild der nächsten Übung kleiner und gedämpft wie im Hochformat */
+  .coach-run .coach-stage.coach-stage--next {
+    align-self: center;
+    justify-self: center;
+    width: 76%;
+    height: 62%;
+  }
+
+  .coach-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .coach-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: var(--space-4);
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+/* iPad: Karte und Übersicht des Core-Plans nebeneinander (Coach-Reiter etwas breiter). */
+@media (min-width: 800px) and (min-height: 600px) {
+  .coach-home {
+    max-width: 800px;
+  }
+
+  .core-plan {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+/* iPhone quer (Home-Bildschirm-Apps drehen trotz „portrait“ im Manifest mit): niedrig und breit. Zwei
+   Spalten – links Phase, Name und Bild, rechts Zeit, Hinweis und Knöpfe; kleinere Ziffern, Knöpfe
+   weiter mindestens 56 px hoch; nie Scrollen (geprüft bei 852 × 393, 932 × 430 und 667 × 375). */
+@media (orientation: landscape) and (max-height: 500px) {
+  .coach-home {
+    max-width: 680px;
+    margin: 0 auto;
+  }
+
+  .page:has(> .coach-run) {
+    padding-top: max(env(safe-area-inset-top), var(--space-2));
+    padding-bottom: calc(env(safe-area-inset-bottom) + var(--space-2));
+  }
+
+  .page:has(> .coach-run:not(.coach-run--done)) {
+    height: 100dvh;
+    min-height: 0;
+  }
+
+  .coach-top {
+    min-height: 48px;
+  }
+
+  .coach-run,
+  .coach-top {
+    --fs-title: 26px;
+    --fs-coach-digits: 60px;
+    --fs-coach-phase: 22px;
+    --fs-list-title: 22px;
+    --coach-button-height: 56px;
+    --coach-stage-height: 96px;
+  }
+
+  .coach-run:not(.coach-run--done) {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: var(--space-5);
+    row-gap: var(--space-2);
+    min-height: 0;
+  }
+
+  .coach-head {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .coach-run .coach-stage {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+    max-height: none;
+  }
+
+  .coach-run .coach-stage.coach-stage--next {
+    align-self: center;
+    justify-self: center;
+    width: 80%;
+    height: 80%;
+  }
+
+  .coach-panel {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    grid-column: 2;
+    grid-row: 1 / 3;
+    min-height: 0;
+  }
+
+  .coach-buttons {
+    margin-top: 0;
+  }
+
+  .coach-buttons__jump svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  /* Fertig: Texte links, Knöpfe rechts unten untereinander (Fertig unten, gelb) */
+  .coach-run--done {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    column-gap: var(--space-5);
+    align-items: start;
+  }
+
+  .coach-run--done > * {
+    grid-column: 1;
+  }
+
+  .coach-run--done .title {
+    margin-bottom: var(--space-2);
+  }
+
+  .coach-run--done p {
+    margin-bottom: var(--space-1);
+  }
+
+  .coach-run--done .coach-done__buttons {
+    grid-column: 2;
+    grid-row: 1 / span 6;
+    grid-template-columns: minmax(0, 1fr);
+    align-self: end;
+    margin-top: 0;
+  }
+
+  .coach-done__back,
+  .coach-run--done .button-continue {
+    height: 60px;
+  }
 }
