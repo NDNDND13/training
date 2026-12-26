@@ -209,22 +209,38 @@ export const EXERCISES = Object.freeze({
   'band-latzug': H('C', ['lat'], ['bizeps', 'ruecken_o'], 12, ['band']),
   'kettlebell-swing': H('C', ['gluteus', 'hams'], ['unt_ruecken'], 15, ['kettlebell']),
   'kettlebell-kreuzheben': H('C', ['gluteus', 'hams'], ['quads', 'unt_ruecken'], 10, ['kettlebell']),
+  // Heim-Übungen (0.43.0): Band für Arme und hintere Schulter, Goblet mit Kettlebell, Negativ-Klimmzug
+  // (gleichwertig zum Klimmzug, nur als Abwechslung in der Liste), Langhantel-Varianten mit eigenen needs.
+  // Geräte-Alternativen sind eigene Übungen statt „needs: Kurzhanteln oder Langhantel“: Name, Piktogramm und
+  // das erfasste Gewicht (Stange gesamt statt Hantel je Hand) müssen zu dem passen, was man wirklich macht.
+  'band-curl': H('I', ['bizeps'], [], 15, ['band']),
+  'band-trizeps': H('I', ['trizeps'], [], 15, ['band']),
+  'band-pull-apart': H('I', ['schulter_h'], ['ruecken_o'], 15, ['band']),
+  'kettlebell-goblet': H('C', ['quads'], ['gluteus'], 10, ['kettlebell']),
+  'negativ-klimmzug': H('C', ['lat'], ['bizeps', 'ruecken_o'], 5, ['klimmzugstange']),
+  'langhantel-bankdruecken': H('C', ['brust'], ['trizeps', 'schulter_v'], 10, ['langhantel', 'flachbank']),
+  'langhantel-rudern': H('C', ['ruecken_o'], ['lat', 'bizeps', 'schulter_h'], 10, ['langhantel']),
+  'langhantel-rdl': H('C', ['hams', 'gluteus'], ['unt_ruecken'], 10, ['langhantel']),
+  'langhantel-schulterdruecken': H('C', ['schulter_v'], ['trizeps', 'schulter_s'], 10, ['langhantel']),
+  'langhantel-curl': H('I', ['bizeps'], [], 12, ['langhantel']),
+  'langhantel-stirndruecken': H('I', ['trizeps'], [], 12, ['langhantel', 'flachbank']),
 });
 
 // Kandidaten je Muskel in bevorzugter Reihenfolge (Maschinen und Kabel zuerst, gedehnte Position bevorzugt).
 // Heim-Übungen (0.41.0) stehen hinter den bisherigen Übungen mit Bank, aber vor reinen Körpergewicht-Übungen;
-// für die hintere Schulter kommen die direkten Übungen vor dem einarmigen Rudern.
+// für die hintere Schulter kommen die direkten Übungen vor dem einarmigen Rudern. Langhantel-Varianten (0.43.0) stehen
+// hinter den Kurzhantel-Übungen (wer beides hat, behält seine Pläne), Band und Kettlebell dahinter.
 export const CANDIDATES = Object.freeze({
-  brust: ['S10', 'schraegbank', 'kabel-fly', 'S12', 'bankdruecken', 'bodendruecken', 'liegestuetz'],
+  brust: ['S10', 'schraegbank', 'kabel-fly', 'S12', 'bankdruecken', 'langhantel-bankdruecken', 'bodendruecken', 'liegestuetz'],
   lat: ['S30', 'kabel-latzug', 'klimmzug', 'band-latzug', 'pullover'],
-  ruecken_o: ['S31', 'kabel-rudern', 'kabel-rudern-stehend', 'rudern-einarmig', 'kh-rudern-vorgebeugt', 'band-rudern'],
-  schulter_h: ['S22', 'reverse-flys-vorgebeugt', 'band-face-pull', 'rudern-einarmig'],
+  ruecken_o: ['S31', 'kabel-rudern', 'kabel-rudern-stehend', 'rudern-einarmig', 'kh-rudern-vorgebeugt', 'langhantel-rudern', 'band-rudern'],
+  schulter_h: ['S22', 'reverse-flys-vorgebeugt', 'band-face-pull', 'band-pull-apart', 'rudern-einarmig'],
   schulter_s: ['S21', 'seitheben'],
-  schulter_v: ['S20', 'schulterdruecken', 'schulterdruecken-stehend'],
-  bizeps: ['kabel-curl', 'S40', 'scott-curl', 'bizepscurl'],
-  trizeps: ['kabel-trizeps', 'trizeps-ueberkopf', 'S45', 'S42', 'trizeps-ueberkopf-kniend'],
-  quads: ['S70', 'S71', 'goblet', 'langhantel-kniebeuge', 'ausfallschritt', 'kniebeuge'],
-  hams: ['S72', 'rdl', 'S73', 'kettlebell-kreuzheben', 'kettlebell-swing'],
+  schulter_v: ['S20', 'schulterdruecken', 'schulterdruecken-stehend', 'langhantel-schulterdruecken'],
+  bizeps: ['kabel-curl', 'S40', 'scott-curl', 'bizepscurl', 'langhantel-curl', 'band-curl'],
+  trizeps: ['kabel-trizeps', 'trizeps-ueberkopf', 'S45', 'S42', 'trizeps-ueberkopf-kniend', 'langhantel-stirndruecken', 'band-trizeps'],
+  quads: ['S70', 'S71', 'goblet', 'langhantel-kniebeuge', 'kettlebell-goblet', 'ausfallschritt', 'kniebeuge'],
+  hams: ['S72', 'rdl', 'S73', 'langhantel-rdl', 'kettlebell-kreuzheben', 'kettlebell-swing'],
   gluteus: ['S76', 'hueftheben', 'S75', 'kettlebell-swing', 'kettlebell-kreuzheben'],
   unt_ruecken: ['S52', 'hyper', 'bird-dog', 'superman'],
   bauch: ['S51', 'beinheben-hang', 'knieheben-haengend', 'reverse-crunch', 'crunch'],
@@ -243,16 +259,19 @@ const EQUIV = [
   ['S21', 'seitheben'],
   ['S12', 'kabel-fly'],
   ['S42', 'S45'],
-  ['goblet', 'langhantel-kniebeuge'],
+  ['goblet', 'langhantel-kniebeuge', 'kettlebell-goblet'],
   // Heim-Übungen (0.41.0): dieselbe Bewegung mit anderem Gerät oder ohne Bank
-  ['bankdruecken', 'bodendruecken'],
-  ['schulterdruecken', 'schulterdruecken-stehend'],
+  ['bankdruecken', 'bodendruecken', 'langhantel-bankdruecken'],
+  ['schulterdruecken', 'schulterdruecken-stehend', 'langhantel-schulterdruecken'],
   ['trizeps-ueberkopf', 'trizeps-ueberkopf-kniend'],
-  ['rudern-einarmig', 'kh-rudern-vorgebeugt', 'band-rudern'],
-  ['S22', 'reverse-flys-vorgebeugt', 'band-face-pull'],
-  ['klimmzug', 'band-latzug'],
-  ['rdl', 'kettlebell-kreuzheben'],
+  ['rudern-einarmig', 'kh-rudern-vorgebeugt', 'band-rudern', 'langhantel-rudern'],
+  ['S22', 'reverse-flys-vorgebeugt', 'band-face-pull', 'band-pull-apart'],
+  ['klimmzug', 'band-latzug', 'negativ-klimmzug'],
+  ['rdl', 'kettlebell-kreuzheben', 'langhantel-rdl'],
   ['S57', 'wadenheben-stehend'],
+  // 0.43.0: Curl mit Kurzhantel, Langhantel oder Band; Trizepsdrücken am Kabel oder mit Band
+  ['bizepscurl', 'langhantel-curl', 'band-curl'],
+  ['kabel-trizeps', 'band-trizeps'],
 ];
 const equivalent = (a, b) => a === b || EQUIV.some((g) => g.includes(a) && g.includes(b));
 

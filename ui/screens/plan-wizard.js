@@ -3,7 +3,7 @@
 // vollständigen Pläne mit Begründung; „Pläne übernehmen“ legt sie als Studio-Pläne an.
 
 import { GOALS, DAYS, MINUTES, LOCATIONS, EQUIPMENT, MUSCLES, generatePlans, explainPlan, availableEquipment, effectiveEquipment, SAFETY_NOTES } from '../../domain/plan-generator.js';
-import { findExercise, exerciseSettings } from '../../domain/exercises.js';
+import { findExercise, exerciseSettings, isPerSide } from '../../domain/exercises.js';
 import { PLANS_ROUTE, WIZARD_ROUTE, PROPOSAL_ROUTE, sanitizeWizard } from '../../domain/ui-state.js';
 import { memo } from '../../domain/memo.js';
 import { escapeHtml } from '../format.js';
@@ -55,8 +55,10 @@ export function proposalFor(view) {
   return memo(view.data, `proposal|${JSON.stringify(w)}`, () => generatePlans(w, view.catalog));
 }
 
-function amountText(it) {
-  return it.mode === 'secs' ? `${it.sets} × ${it.target} Sek.` : `${it.sets} × ${it.target}`;
+// „3 × 10“, „3 × 30 Sek.“; einseitige Übungen mit „je Seite“ in eigener Zeile darunter (Text: „3 × 10 je Seite“).
+function amountText(it, perSide = false) {
+  const amount = it.mode === 'secs' ? `${it.sets} × ${it.target} Sek.` : `${it.sets} × ${it.target}`;
+  return perSide ? `${amount} <span class="proposal-row__side">je Seite</span>` : amount;
 }
 
 function planBlock(view, plan, kept) {
@@ -65,7 +67,7 @@ function planBlock(view, plan, kept) {
       const entry = findExercise(view.catalog, it.id);
       // Bei eigenem Ziel zeigt die Zeile das Ziel, das nach dem Übernehmen gilt
       const own = kept.includes(it.id) ? exerciseSettings(view.data, view.catalog, it.id) : null;
-      const amount = own ? `${amountText(own)}` : amountText(it);
+      const amount = amountText(own ?? it, isPerSide(it.id));
       return (
         `<li class="proposal-row">${listPictogram(entry)}<span class="proposal-row__name">${escapeHtml(entry ? entry.nm : it.id)}${own ? '<span class="proposal-row__own">Ihr Ziel bleibt</span>' : ''}</span>` +
         `<span class="proposal-row__amount">${amount}</span></li>`

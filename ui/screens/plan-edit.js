@@ -1,7 +1,7 @@
 // Bildschirm „Plan bearbeiten“ (#/plan/<id>): Umbenennen, je Übung „Ziel 3 × 12 ✎“ und Kreuz,
 // „+ Übung hinzufügen“, „Plan löschen“ (Umriss, Bestätigungsdialog).
 
-import { exerciseSettings, findExercise, displayChip } from '../../domain/exercises.js';
+import { exerciseSettings, findExercise, displayChip, isPerSide } from '../../domain/exercises.js';
 import { PLANS_ROUTE, pickerRoute } from '../../domain/ui-state.js';
 import { escapeHtml, goalText } from '../format.js';
 import { listPictogram } from '../pictogram.js';
@@ -12,11 +12,12 @@ function row(view, plan, id) {
   if (!entry) return '';
   const settings = exerciseSettings(view.data, view.catalog, id);
   const chip = displayChip(entry.chip);
+  const goal = goalText(settings, isPerSide(id));
   return (
     `<li class="exercise-row">${listPictogram(entry)}<span class="exercise-row__text">` +
     `<span class="exercise-row__name">${escapeHtml(entry.nm)}</span>` +
     (chip ? `<span class="chip">${escapeHtml(chip)}</span>` : '') +
-    `<button type="button" class="goal-link" data-action="openGoal" data-exercise-id="${escapeHtml(id)}" aria-label="${escapeHtml(`${entry.nm}: ${goalText(settings)} ändern`)}">${goalText(settings)} ${iconPen(20)}</button></span>` +
+    `<button type="button" class="goal-link" data-action="openGoal" data-exercise-id="${escapeHtml(id)}" aria-label="${escapeHtml(`${entry.nm}: ${goal} ändern`)}">${goal} ${iconPen(20)}</button></span>` +
     `<button type="button" class="icon-button" data-action="openDialog" data-dialog="remove-exercise" data-plan-id="${escapeHtml(plan.id)}" data-exercise-id="${escapeHtml(id)}" aria-label="${escapeHtml(entry.nm)} aus dem Plan entfernen">${iconCross()}</button></li>`
   );
 }

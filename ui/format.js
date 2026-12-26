@@ -12,10 +12,10 @@ export function exerciseCount(n) {
   return n === 1 ? '1 Übung' : `${n} Übungen`;
 }
 
-// „Ziel 3 × 10“ bzw. „Ziel 3 × 60 Sek.“
-export function goalText(settings) {
+// „Ziel 3 × 10“ bzw. „Ziel 3 × 60 Sek.“; einseitige Übungen „Ziel 3 × 10 je Seite“ („je Seite“ bricht nie auseinander).
+export function goalText(settings, perSide = false) {
   const unit = settings.mode === 'secs' ? ' Sek.' : '';
-  return `Ziel ${escapeHtml(settings.sets)} × ${escapeHtml(settings.target)}${unit}`;
+  return `Ziel ${escapeHtml(settings.sets)} × ${escapeHtml(settings.target)}${unit}${perSide ? ' je\u00a0Seite' : ''}`;
 }
 
 // Gewicht mit Dezimalkomma, ohne unnötige Nullen: 42,5 · 40 · 41,25.

@@ -2,9 +2,43 @@
 // wird immer als Argument hereingereicht; der Kern liest nie selbst Dateien.
 
 // Anzeigereihenfolge der Gruppen. „Heimgeräte“ (0.41.0): Klimmzugstange, Widerstandsband, Kettlebell.
-export const GROUPS = Object.freeze(['Maschinen', 'Kabelzug', 'Bank & Rack', 'Körpergewicht', 'Kurzhantel', 'Heimgeräte']);
+// „Bauch & Rumpf“ (0.43.1) steht nicht im Katalog, sondern wird abgeleitet (displayGroup).
+export const CORE_GROUP = 'Bauch & Rumpf';
+export const GROUPS = Object.freeze(['Maschinen', 'Kabelzug', 'Bank & Rack', 'Körpergewicht', CORE_GROUP, 'Kurzhantel', 'Heimgeräte']);
 
 const BODYWEIGHT = 'Körpergewicht';
+
+const musclesOf = (entry) =>
+  String((entry && entry.mu) || '')
+    .split(',')
+    .map((m) => m.trim().toLowerCase())
+    .filter(Boolean);
+
+// Hauptmuskeln einer Rumpf-Übung (erster Eintrag in `mu`, klein geschrieben).
+export const CORE_MUSCLES = Object.freeze(['bauch', 'unterer bauch', 'seitliche bauchmuskeln', 'rumpf', 'rumpfstabilität', 'unterer rücken']);
+
+// Gruppe in den Übungslisten: Katalog-Gruppe „Körpergewicht“ mit Hauptmuskel am Rumpf → „Bauch & Rumpf“
+// (Crunch, Plank, Seitstütz, Dead Bug, Superman …). Kniebeuge, Liegestütz, Hüftheben bleiben bei „Körpergewicht“;
+// Übungen an Geräten (Bauchmaschine, Sit-up-Bank, Power Tower, Klimmzugstange) bleiben bei ihrem Gerät.
+// Der Katalog selbst bleibt unverändert (AD-7).
+export function displayGroup(entry) {
+  if (!entry) return undefined;
+  if (entry.grp === BODYWEIGHT && CORE_MUSCLES.includes(musclesOf(entry)[0])) return CORE_GROUP;
+  return entry.grp;
+}
+
+// Einseitige Übungen (0.43.1): Wiederholungen bzw. Sekunden zählen je Seite.
+// - eine Seite arbeitet, dann die andere: Einarmiges Rudern, Rotary Torso, Multi-Hip, Seitstütz (beide);
+// - langsam im Wechsel, jede Seite eine ganze Wiederholung (Standard-Ziel 10–12): Ausfallschritt, Bird Dog,
+//   Dead Bug, Hüftheben im Marsch, Plank mit Beinheben.
+// Nicht je Seite: zügige Wechsel-Übungen mit Standard-Ziel 20 (Bergsteiger, Fahrrad-Crunch, Beinschere,
+// Fersen-Tippen, Schulter-Tippen, Knie zum Ellbogen, Russian Twist) – dort zählt jede Berührung.
+export const PER_SIDE = Object.freeze([
+  'rudern-einarmig', 'S55', 'S76', 'seitstuetz', 'seitstuetz-knie',
+  'ausfallschritt', 'bird-dog', 'dead-bug', 'hueftheben-marsch', 'plank-beinheben',
+]);
+
+export const isPerSide = (id) => PER_SIDE.includes(id);
 // Geräte ohne Gewicht in kg: am Klimmzug zählt das Körpergewicht, beim Band die Bandstärke.
 const NO_WEIGHT_CHIPS = Object.freeze([BODYWEIGHT, 'Klimmzugstange', 'Widerstandsband']);
 
@@ -28,11 +62,14 @@ export const OPTIONAL_WEIGHT_DEFAULTS = Object.freeze({ hyper: Object.freeze([10
 export const HOLD_DEFAULTS = Object.freeze({ plank: 60, seitstuetz: 30, 'hollow-hold': 30, baerenstand: 20, 'seitstuetz-knie': 30 });
 
 // Abweichendes Standard-Ziel (Wdh.): Core-Übungen, die man üblicherweise mit mehr Wiederholungen macht;
-// Heim-Übungen (0.41.0): Waden, hintere Schulter, Band und Swing mehr, Klimmzüge weniger; Core-Plan (0.41.1): Beine senken, Plank mit Beinheben.
+// Heim-Übungen (0.41.0): Waden, hintere Schulter, Band und Swing mehr, Klimmzüge weniger; Core-Plan (0.41.1): Beine senken, Plank mit Beinheben;
+// Heim-Übungen (0.43.0) siehe unten.
 export const TARGET_DEFAULTS = Object.freeze({
   'russian-twist': 20, bergsteiger: 20, 'fahrrad-crunch': 20, beinschere: 20, 'reverse-crunch': 12, superman: 12, 'fersen-tippen': 20, 'hueftheben-marsch': 12, 'schulter-tippen': 20, 'knie-ellbogen-stand': 20,
   'wadenheben-stehend': 15, 'reverse-flys-vorgebeugt': 12, 'trizeps-ueberkopf-kniend': 12, klimmzug: 6, 'band-rudern': 12, 'band-face-pull': 15, 'band-latzug': 12, 'kettlebell-swing': 15,
   'beine-senken': 12, 'plank-beinheben': 12,
+  // Heim-Übungen (0.43.0): Band mit mehr Wiederholungen, Negativ-Klimmzug langsam mit wenigen, Langhantel-Curl und Stirndrücken 12
+  'band-curl': 15, 'band-trizeps': 15, 'band-pull-apart': 15, 'negativ-klimmzug': 5, 'langhantel-curl': 12, 'langhantel-stirndruecken': 12,
 });
 
 // Standard-Ziel einer Übung: 3 × 10 Wiederholungen; Halteübungen in Sekunden.
@@ -74,19 +111,14 @@ export function displayChip(chip) {
 // Einträge mit `nurCoach` (Aufwärm- und Dehnübungen des Coachs) gehören nicht in Pläne und Übungslisten.
 export const inLists = (entry) => Boolean(entry) && entry.nurCoach !== true;
 
-// Katalog nach GROUPS geordnet: [{ group, entries }], Reihenfolge innerhalb der Gruppe wie im Katalog.
+// Katalog nach GROUPS geordnet (Gruppe laut displayGroup): [{ group, entries }], Reihenfolge innerhalb der
+// Gruppe wie im Katalog.
 export function groupCatalog(catalog) {
   const list = Array.isArray(catalog) ? catalog : [];
-  return GROUPS.map((group) => ({ group, entries: list.filter((entry) => inLists(entry) && entry.grp === group) }));
+  return GROUPS.map((group) => ({ group, entries: list.filter((entry) => inLists(entry) && displayGroup(entry) === group) }));
 }
 
 export const PICKER_LIMIT = 5;
-
-const musclesOf = (entry) =>
-  String((entry && entry.mu) || '')
-    .split(',')
-    .map((m) => m.trim().toLowerCase())
-    .filter(Boolean);
 
 // Vorschläge für „+ Übung für heute“ (FR-6a): „Passt zu heute“ – Übungen mit gemeinsamen Muskeln (laut `mu`)
 // mit den Übungen des Trainings, die meisten Gemeinsamkeiten zuerst; „Zuletzt gemacht“ – die zuletzt trainierten

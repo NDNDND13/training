@@ -1,7 +1,7 @@
 // Erfassung einer Übung (#/erfassung/<id>), DESIGN.md „Erfassungsbildschirm“ – ohne Scrollen,
 // feste Reihenfolge: Kopf, Piktogramm-Bühne, Satz-Kacheln, Wertfelder, großer Knopf.
 
-import { findExercise, displayChip, exerciseSettings, weightMode } from '../../domain/exercises.js';
+import { findExercise, displayChip, exerciseSettings, weightMode, isPerSide } from '../../domain/exercises.js';
 import { entryState, setTiles, lastTimeSet, prefill, projectedSets, MAX_TILES } from '../../domain/entry.js';
 import { previousTrainingFor, setsOf } from '../../domain/training.js';
 import { TRAINING_ROUTE, SECS_STEP } from '../../domain/ui-state.js';
@@ -71,7 +71,16 @@ export function weightField(label, weight, note, suggest = null, wrap = false) {
 }
 
 // Mit `raise` ({ exerciseId, target }) steht darunter der Knopf „↑ Ziel …“, der das Ziel der Übung erhöht.
-export function amountField(values, mode, full, setNo, raise = null) {
+// `perSide`: einseitige Übung – volle Breite „Satz 2 · Wdh. je Seite“, schmal „Satz 2 · je Seite“ (die Einheit
+// steht neben der Zahl); so bleibt die Beschriftung einzeilig.
+export function amountLabel(mode, full, setNo, perSide = false) {
+  const secs = mode === 'secs';
+  const unit = secs ? (full ? 'Sekunden' : 'Sek.') : 'Wdh.';
+  if (!perSide) return `Satz ${setNo} · ${unit}`;
+  return full ? `Satz ${setNo} · ${unit} je Seite` : `Satz ${setNo} · je Seite`;
+}
+
+export function amountField(values, mode, full, setNo, raise = null, perSide = false) {
   const secs = mode === 'secs';
   const value = secs ? values.secs : values.reps;
   const raiseHtml = raise
@@ -81,7 +90,7 @@ export function amountField(values, mode, full, setNo, raise = null) {
   // Volle Breite: Knopf neben der Zahl (kostet keine Höhe), sonst darunter.
   return (
     `<div class="value-field${full ? ' value-field--full' : ''}">` +
-    `<span class="value-field__label">Satz ${setNo} · ${secs ? (full ? 'Sekunden' : 'Sek.') : 'Wdh.'}</span>` +
+    `<span class="value-field__label">${amountLabel(mode, full, setNo, perSide)}</span>` +
     (full && raise ? `<div class="value-field__row">${valueHtml}${raiseHtml}</div>` : valueHtml + raiseHtml) +
     `${secs ? stepper('ui.adjustSecs', SECS_STEP, 'Sekunden') : stepper('ui.adjustReps', 1, 'Wiederholungen')}</div>`
   );
@@ -157,7 +166,7 @@ export function render(view, { exerciseId }) {
   // Wahlweises Zusatzgewicht: leeres Feld heißt „ohne Gewicht“ (+ wählt die erste Stufe).
   if (wmode === 'optional' && values.weight === null && !note) note = 'ohne Gewicht';
 
-  const fields = `<div class="value-fields">${weighted ? weightField(`Satz ${fieldNo} · Gewicht`, values.weight, note, suggest, hint === 'pause' || hint === 'stall') : ''}${amountField(values, goal.mode, !weighted, fieldNo, raise)}</div>`;
+  const fields = `<div class="value-fields">${weighted ? weightField(`Satz ${fieldNo} · Gewicht`, values.weight, note, suggest, hint === 'pause' || hint === 'stall') : ''}${amountField(values, goal.mode, !weighted, fieldNo, raise, isPerSide(exerciseId))}</div>`;
   // Alle Sätze fertig: Wertfelder unsichtbar (Platz bleibt, nichts springt), stattdessen ein Hinweis.
   const valueArea = allDone
     ? `<div class="value-done"><div class="value-done__space" aria-hidden="true">${fields}</div><p class="value-done__text">Zum Ändern einen Satz antippen</p></div>`
@@ -167,10 +176,11 @@ export function render(view, { exerciseId }) {
     `<div class="entry__top"><button type="button" class="back-link" data-action="ui.navigate" data-route="${TRAINING_ROUTE}">‹ Zurück</button>` +
     `${wakeToggle(view.data)}</div>` +
     `<section class="screen entry" aria-labelledby="screen-title">` +
+    // Kopf in zwei festen Zeilen-Blöcken: Name (höchstens 2 Zeilen), darunter Gerätechip | „Satz x von y“.
     `<div class="entry__head"><h1 class="title entry__name" id="screen-title">${escapeHtml(name)}</h1>` +
-    (chip ? `<span class="chip chip--machine">${escapeHtml(chip)}</span>` : '') +
-    `</div><p class="entry__progress">${progress}</p>` +
-    `<div class="stage" data-action="toggleStageFrame">${stagePictogram(entry)}${stageExtras(view, exerciseId, goal.mode === 'secs' && !allDone)}</div>` +
+    `<div class="entry__meta">${chip ? `<span class="chip chip--machine">${escapeHtml(chip)}</span>` : ''}` +
+    `<p class="entry__progress">${progress}</p></div></div>` +
+    `<div class="stage${goal.mode === 'secs' ? ' stage--hold' : ''}" data-action="toggleStageFrame">${stagePictogram(entry)}${stageExtras(view, exerciseId, goal.mode === 'secs' && !allDone)}</div>` +
     `<ol class="set-tiles set-tiles--${Math.min(count, 5)}">${tiles.map((t) => tile(t, count)).join('')}${showAdd ? addTile(tiles.length + 1) : ''}</ol>` +
     valueArea +
     `${button}</section>`

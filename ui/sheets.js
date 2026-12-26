@@ -5,7 +5,7 @@ import { iconDumbbell, iconHouseOutline, iconCheck } from './icons.js';
 import { setDetail, formatKg, escapeHtml } from './format.js';
 import { renderKeypad } from './keypad.js';
 import { renderDialog } from './dialog.js';
-import { weightMode } from '../domain/exercises.js';
+import { weightMode, isPerSide } from '../domain/exercises.js';
 import { weightField, amountField } from './screens/entry.js';
 import { renderCoreSessionSheet, renderCoreWeekSheet } from './screens/coach.js';
 
@@ -62,10 +62,12 @@ function renderToast(overlay) {
 }
 
 // Blatt „Satz x ändern“ (FR-15): Wertfelder, „Änderung speichern“, „Satz löschen“, „Abbrechen“.
-function renderEditSetSheet(o) {
+function renderEditSetSheet(o, view) {
+  // Im laufenden Training kennt das Blatt die Übung über die Erfassung.
+  const exerciseId = o.exerciseId ?? (view && view.ui && view.ui.entry ? view.ui.entry.exerciseId : null);
   return sheet(
     `Satz ${o.setNo} ändern`,
-    `<div class="value-fields">${o.weighted ? weightField(`Satz ${o.setNo} · Gewicht`, o.weight, '') : ''}${amountField(o, o.mode, !o.weighted, o.setNo)}</div>` +
+    `<div class="value-fields">${o.weighted ? weightField(`Satz ${o.setNo} · Gewicht`, o.weight, '') : ''}${amountField(o, o.mode, !o.weighted, o.setNo, null, isPerSide(exerciseId))}</div>` +
       `<div class="sheet__buttons"><button type="button" class="button-continue" data-action="saveEditSet">Änderung speichern</button>${cancelButton}</div>` +
       `<div class="sheet__danger"><button type="button" class="button-outline" data-action="openDialog" data-dialog="delete-set" data-set-id="${escapeHtml(o.setId)}" data-set-no="${o.setNo}">Satz löschen</button></div>`
   );
@@ -117,7 +119,7 @@ function renderGoalSheet(o, view) {
     `${escapeHtml(name)}: Ziel`,
     goalRow('Sätze', o.sets, 'sets') +
       goalRow(o.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', o.target, 'target') +
-      `<p class="sheet__hint">Gilt für diese Übung in allen Plänen.</p>` +
+      `<p class="sheet__hint">${isPerSide(o.exerciseId) ? `${o.mode === 'secs' ? 'Sekunden' : 'Wiederholungen'} je Seite. ` : ''}Gilt für diese Übung in allen Plänen.</p>` +
       `<div class="sheet__buttons"><button type="button" class="button-continue" data-action="saveGoal">Speichern</button>${cancelButton}</div>`
   );
 }
@@ -134,7 +136,7 @@ function renderSheetOverlay(overlay, view) {
   if (overlay.sheet === 'note') return renderNoteSheet(overlay, view);
   if (overlay.sheet === 'new-plan') return renderNewPlanSheet();
   if (overlay.sheet === 'plan-name') return renderPlanNameSheet(overlay);
-  if (overlay.sheet === 'edit-set') return renderEditSetSheet(overlay);
+  if (overlay.sheet === 'edit-set') return renderEditSetSheet(overlay, view);
   if (overlay.sheet === 'core-session') return renderCoreSessionSheet(overlay, view);
   if (overlay.sheet === 'core-week') return renderCoreWeekSheet(overlay, view);
   if (extraSheets[overlay.sheet]) return extraSheets[overlay.sheet](overlay, view);

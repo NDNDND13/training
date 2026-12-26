@@ -2,7 +2,7 @@
 // „Gemessen in“, „Schritte bei + und −“, Gewichtsleiter (Stufen mit Dialog zum Entfernen, „+ Stufe“ über die Zifferntastatur),
 // Geräte-Notiz, „Fortschritt ansehen ›“. Änderungen gelten sofort.
 
-import { findExercise, hasWeight, displayChip, exerciseSettings, weightMode } from '../../domain/exercises.js';
+import { findExercise, hasWeight, displayChip, exerciseSettings, weightMode, isPerSide } from '../../domain/exercises.js';
 import { EXERCISES_ROUTE, exerciseSettingsRoute, progressRoute } from '../../domain/ui-state.js';
 import { escapeHtml, formatKg } from '../format.js';
 import { startImage } from '../pictogram.js';
@@ -72,7 +72,7 @@ export function render(view, { exerciseId }) {
     `<div class="settings-head"><span class="settings-head__pik" aria-hidden="true">${startImage(entry)}</span>` +
     `<span class="settings-head__text">${chip ? `<span class="chip">${escapeHtml(chip)}</span>` : ''}<span class="settings-head__mu">${escapeHtml(entry.mu || '')}</span></span></div>` +
     `<h2 class="section-title">Ziel</h2><div class="settings-card">${goalLine('Sätze', s.sets, 'sets', id)}${goalLine(s.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', s.target, 'target', id)}` +
-    `<p class="sheet__hint">Gilt in allen Plänen.</p></div>` +
+    `<p class="sheet__hint">${isPerSide(entry.id) ? `${s.mode === 'secs' ? 'Sekunden' : 'Wiederholungen'} je Seite. ` : ''}Gilt in allen Plänen.</p></div>` +
     `<h2 class="section-title">Gemessen in</h2><div class="mode-row">${modeButton(id, 'reps', s.mode, 'Wiederholungen')}${modeButton(id, 'secs', s.mode, 'Sekunden')}</div>` +
     (bodyweight
       ? `<h2 class="section-title">Zusatzgewicht</h2><div class="mode-row">${extraButton(id, false, s.extraWeight, 'Ohne')}${extraButton(id, true, s.extraWeight, 'Wahlweise')}</div>` +

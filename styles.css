@@ -71,6 +71,9 @@
   --pictogram-h: 68px;
   --border: 2px;
   --stage-height: 170px;
+  --stage-min: 126px;
+  --stage-min-hold: 150px;
+  --entry-gap: var(--space-2);
   --button-primary-height: 96px;
   --stepper-height: 60px;
   --toast-check: 96px;
@@ -797,31 +800,58 @@ button {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--entry-gap);
 }
 
+/* Kopf (Spec 7.8): Name höchstens zwei Zeilen (getrennt, sonst „…“), darunter eine feste Zeile
+   Gerätechip | „Satz x von y“. So kostet ein langer Name nie mehr als eine Zeile zusätzlich. */
 .entry__head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .entry__name {
+  display: -webkit-box;
   margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
+.entry__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-3);
+  min-height: 32px;
+}
+
+/* Ein sehr langer Chip („Kurzhantel, Schrägbank“) steht in eigener Zeile – immer gleich für diese Übung. */
 .chip--machine {
+  max-width: 100%;
+  overflow: hidden;
   padding: 2px var(--space-3);
   font-size: var(--fs-chip);
   line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* Feste Mindestbreite: „Satz 1 von 3“ → „Alle Sätze ✓“ ändert die Breite des Chips nicht (Stabilitätsregel). */
 .entry__progress {
-  margin: 0;
+  flex: none;
+  min-width: 6.3em;
+  margin: 0 0 0 auto;
   font-size: var(--fs-section);
   line-height: 1.2;
   color: var(--ink-secondary);
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -840,6 +870,21 @@ button {
   overflow: hidden;
   border-radius: var(--radius-lg);
   background: var(--surface-card);
+}
+
+/* Auf der Erfassung gibt die Bühne nach (Spec 7.8): sie nimmt den freien Platz bis 170 px, wird bei
+   wenig Platz bis --stage-min kleiner – alles andere behält seine Größe, „Satz fertig“ bleibt sichtbar.
+   Halteübungen brauchen mehr: ihr Timer zeigt unter den Ziffern „Zeit übernehmen“ bzw. „Halten starten“. */
+.entry .stage {
+  flex: 1 1 0;
+  height: auto;
+  min-height: var(--stage-min);
+  max-height: var(--stage-height);
+  container-type: size;
+}
+
+.entry .stage--hold {
+  min-height: var(--stage-min-hold);
 }
 
 .stage__pik {
@@ -868,7 +913,7 @@ button {
   flex-direction: column;
   align-items: center;
   min-width: 0;
-  padding: var(--space-1) 2px;
+  padding: 3px 2px;
   border: var(--border) solid transparent;
   border-radius: var(--radius-md);
   background: var(--surface-card);
@@ -880,7 +925,7 @@ button {
   align-items: center;
   gap: 2px;
   font-size: var(--fs-label);
-  line-height: 1.2;
+  line-height: 1.1;
   color: var(--ink-secondary);
 }
 
@@ -890,7 +935,7 @@ button {
 
 .set-tile__last {
   font-size: var(--fs-label);
-  line-height: 1.2;
+  line-height: 1.1;
   color: var(--ink-secondary);
   white-space: nowrap;
 }
@@ -898,7 +943,7 @@ button {
 .set-tile__today {
   font-size: var(--fs-set-value);
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.15;
   letter-spacing: -0.3px;
   white-space: nowrap;
 }
@@ -936,7 +981,7 @@ button {
   flex-direction: column;
   align-items: center;
   min-width: 0;
-  padding: 6px var(--space-2) var(--space-2);
+  padding: var(--space-1) var(--space-2) 6px;
   border-radius: var(--radius-lg);
   background: var(--surface-card);
   text-align: center;
@@ -945,7 +990,7 @@ button {
 .value-field__label,
 .value-field__last {
   font-size: var(--fs-label);
-  line-height: 1.2;
+  line-height: 1.1;
   color: var(--ink-secondary);
   white-space: nowrap;
 }
@@ -971,7 +1016,7 @@ button {
 .value-field__num {
   font-size: var(--fs-value-xl);
   font-weight: 700;
-  line-height: 1.05;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -986,7 +1031,7 @@ button {
   gap: var(--space-2);
   width: 100%;
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: var(--space-1);
 }
 
 .stepper__btn {
@@ -1032,7 +1077,51 @@ button {
 }
 
 .entry__save {
+  position: sticky;
+  bottom: calc(env(safe-area-inset-bottom) + var(--space-2));
+  z-index: 2;
   margin-top: auto;
+}
+
+/* Sicherheitsnetz: Scrollt die Erfassung doch einmal (sehr kleines iPhone), bleibt „Satz fertig“ unten
+   stehen; der ausgegraute Knopf bekommt dafür einen deckenden Grund. */
+.entry__save.button-primary--off {
+  background: var(--surface-base);
+}
+
+/* Kleine iPhones (z. B. SE, 375 × 667): etwas engere Erfassung – Knopf 72 px, +/− 56 px, Name 26 px.
+   Schrift nie unter 20 px, Tipp-Flächen nie unter 56 px (Spec 7.8). */
+@media (max-height: 700px) {
+  :root {
+    --entry-gap: var(--space-1);
+    --stage-min: 120px;
+  }
+
+  .entry__name {
+    font-size: var(--fs-plan-name);
+  }
+
+  .chip--machine,
+  .entry__progress {
+    font-size: var(--fs-label);
+  }
+
+  .entry__save {
+    height: var(--coach-button-height);
+  }
+
+  .entry .stepper__btn {
+    height: 56px;
+  }
+
+  .entry .value-field {
+    padding-top: 2px;
+  }
+
+  .entry .set-tile {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
 }
 
 /* Bestätigung nach dem Speichern, fast deckend über dem ganzen Bildschirm. */
@@ -1251,6 +1340,27 @@ button {
 
 .timer [hidden] {
   display: none;
+}
+
+/* Kleinere Bühne (Erfassung bei wenig Platz, Spec 7.8): Ziffern 68 bzw. 60 px, damit Beschriftung,
+   Ziffern und „Zeit übernehmen“/„Halten starten“ ganz in die Bühne passen. */
+@container (max-height: 165px) {
+  .timer__digits {
+    font-size: var(--fs-timer-compact);
+  }
+
+  .timer--hold-start .timer__digits {
+    font-size: var(--fs-value-xl);
+  }
+
+  .timer__label,
+  .timer__hint {
+    line-height: 1;
+  }
+
+  .timer__hold {
+    margin-top: 0;
+  }
 }
 
 /* Pause einer Halteübung: kleinere Ziffern, darunter „Halten starten“. */
@@ -1477,7 +1587,7 @@ button.set-tile {
    Erfassung ohne Scrollen passt. */
 .value-field__last.value-field__last--wrap {
   align-self: stretch;
-  margin: -2px calc(-1 * var(--space-2)) -6px; /* auch der seitliche Innenabstand: zwei Zeilen statt drei */
+  margin: -2px calc(-1 * var(--space-2)) -4px; /* auch der seitliche Innenabstand: zwei Zeilen statt drei */
   letter-spacing: -0.2px;
   line-height: 1.1;
   white-space: normal;
@@ -2051,6 +2161,7 @@ button.set-tile {
   color: var(--ink-primary);
   font-size: var(--fs-label);
   font-weight: 600;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -2580,7 +2691,17 @@ button.set-tile {
   flex: none;
   font-size: var(--fs-section);
   font-weight: 800;
+  text-align: right;
   white-space: nowrap;
+}
+
+/* „je Seite“ unter „3 × 10“: die Zeile bleibt schmal, der Übungsname behält seinen Platz. */
+.proposal-row__side {
+  display: block;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ink-secondary);
 }
 
 .volume-list {
