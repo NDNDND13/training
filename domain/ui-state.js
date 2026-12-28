@@ -6,7 +6,8 @@ import { timerState } from './timer.js';
 import { findProgram, sessionTimeline, sessionElapsed, backTarget, skipTarget } from './coach.js';
 import { CORE_OUTCOMES } from './core-plan.js';
 import { validRef } from './core-plan.js';
-import { EQUIPMENT, resolveLocation } from './plan-generator.js';
+import { EQUIPMENT, resolveLocation, LEVELS, AGE_GROUPS, HEALTH_QUESTIONS, SUPERVISION_QUESTION, healthResult } from './plan-generator.js';
+import { localDay, dayToMs } from './dates.js';
 
 export const DEFAULT_ROUTE = '#/start';
 export const PLANS_ROUTE = '#/plaene';
@@ -219,6 +220,9 @@ function sanitizeSheet(raw) {
     return validRef(level, week, raw.session) ? { kind: 'sheet', sheet: 'core-session', level, week, session: raw.session } : null;
   }
   if (raw.sheet === 'core-week') return { kind: 'sheet', sheet: 'core-week' };
+  // Plan-Assistent: Gesundheits-Check (0.45.1). Die Antworten je Frage (true = Ja, false = Nein, null = offen) und
+  // „ärztlich freigegeben“ stehen nur im offenen Blatt; gespeichert werden sie nie (uiForStorage, restoreUi).
+  if (raw.sheet === 'health-check') return healthSheet(raw.answers, raw.cleared);
   if (raw.sheet === 'note' && typeof raw.exerciseId === 'string' && raw.exerciseId) {
     return { kind: 'sheet', sheet: 'note', exerciseId: raw.exerciseId };
   }
@@ -229,6 +233,21 @@ function sanitizeSheet(raw) {
     return out;
   }
   return null;
+}
+
+// Blatt „Gesundheits-Check“: Freigabe nur bei einem Ja und nie bei „nur unter Aufsicht“.
+function healthSheet(rawAnswers, rawCleared) {
+  const n = HEALTH_QUESTIONS.length;
+  const answers = Array.isArray(rawAnswers) && rawAnswers.length === n ? rawAnswers.map((a) => (typeof a === 'boolean' ? a : null)) : Array(n).fill(null);
+  const cleared = rawCleared === true && answers.includes(true) && answers[SUPERVISION_QUESTION] !== true;
+  return { kind: 'sheet', sheet: 'health-check', answers, cleared };
+}
+
+// ui-Dokument zum Speichern: ohne die Antworten des Gesundheits-Checks (nur Bildschirm, nie auf dem Gerät gespeichert).
+export function uiForStorage(ui) {
+  const o = ui && ui.overlay;
+  if (!o || o.kind !== 'sheet' || o.sheet !== 'health-check') return ui;
+  return { ...ui, overlay: { kind: 'sheet', sheet: 'health-check' } };
 }
 
 // Bestätigungsdialog mit Doppeltipp-Schutz: sicherer Knopf an `anchorY`, `flip` = Tipp in der unteren Hälfte.
@@ -295,6 +314,8 @@ export function restoreUi(raw) {
   let overlay = sanitizeOverlay(raw.overlay);
   // Ein Bestätigungsdialog überlebt kein Neuladen (Tipp-Position und gewählte Datei sind dann weg).
   if (overlay && overlay.kind === 'dialog') overlay = overlay.under ?? null;
+  // Gesundheits-Check: nach dem Neuladen wieder ohne Antworten
+  if (overlay && overlay.sheet === 'health-check') overlay = healthSheet(null, false);
   const restored = { ...empty, ...raw, route: normalizeRoute(raw.route), entry: sanitizeEntry(raw.entry), overlay, timer: sanitizeTimer(raw.timer) };
   if (raw.wizard !== undefined) restored.wizard = sanitizeWizard(raw.wizard);
   if (raw.coach !== undefined) restored.coach = sanitizeCoach(raw.coach);
@@ -345,11 +366,67 @@ export function sanitizeWizard(raw) {
   const days = [2, 3, 4, 5].includes(w.days) ? w.days : WIZARD_DEFAULT.days;
   const minutes = [45, 60, 75].includes(w.minutes) ? w.minutes : WIZARD_DEFAULT.minutes;
   const { location, equipment } = resolveLocation(w.location, w.equipment);
-  return { goals, days, minutes, location, equipment };
+  const out = { goals, days, minutes, location, equipment };
+  // Profil (0.45.0) nur, wenn etwas gewählt ist – alte Eingaben ohne Profil bleiben, wie sie waren.
+  const profile = sanitizeProfile(w.profile);
+  if (profile) out.profile = profile;
+  return out;
+}
+
+// Profil des Plan-Assistenten (0.45.0, AD-5: nur auf diesem Gerät, nicht in der Sicherung):
+// level ('neu' | 'mittel' | 'erfahren'), age ('u50' | '50-64' | '65-74' | '75+') und vom Gesundheits-Check
+// nur das Ergebnis { clear, date: 'YYYY-MM-DD', doctor?: true } – nie die einzelnen Antworten.
+// Unbekannte Werte und Felder fallen weg; ohne gültige Angabe null.
+export const PROFILE_LEVELS = Object.freeze(LEVELS.map((l) => l.key));
+export const PROFILE_AGES = Object.freeze(AGE_GROUPS.map((a) => a.key));
+export const HEALTH_RESULTS = Object.freeze(['clear', 'doctor', 'see']);
+export function sanitizeProfile(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  if (PROFILE_LEVELS.includes(raw.level)) out.level = raw.level;
+  if (PROFILE_AGES.includes(raw.age)) out.age = raw.age;
+  const c = raw.check;
+  if (c && typeof c === 'object' && !Array.isArray(c) && typeof c.clear === 'boolean' && realDay(c.date)) {
+    out.check = c.clear && c.doctor === true ? { clear: true, date: c.date, doctor: true } : { clear: c.clear, date: c.date };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+// Echter Kalendertag 'YYYY-MM-DD' (kein 31.02.).
+function realDay(day) {
+  return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && localDay(dayToMs(day)) === day;
+}
+
+// Gesundheits-Check gilt 12 Monate (0.45.1); ein Datum in der Zukunft gilt nicht. Ohne `now` gilt er.
+export function healthCheckValid(check, now) {
+  if (!check || !realDay(check.date)) return false;
+  if (typeof now !== 'number' || !Number.isFinite(now)) return true;
+  const today = localDay(now);
+  if (check.date > today) return false;
+  const end = new Date(dayToMs(check.date));
+  end.setFullYear(end.getFullYear() + 1);
+  return today < localDay(end.getTime());
+}
+
+// Eingaben für den Plan: wie sanitizeWizard, ein abgelaufener Gesundheits-Check zählt nicht (als fehlte er).
+export function wizardForPlan(raw, now) {
+  const w = sanitizeWizard(raw);
+  if (w.profile && w.profile.check && !healthCheckValid(w.profile.check, now)) {
+    const { check, ...rest } = w.profile;
+    if (Object.keys(rest).length) w.profile = rest;
+    else delete w.profile;
+  }
+  return w;
 }
 
 // Schrittweite der Sekunden; das Gewicht folgt stepWeight mit der Leiter (AD-13).
 export const SECS_STEP = 5;
+
+function openHealthSheet(ui, name) {
+  const o = ui.overlay;
+  if (!o || o.kind !== 'sheet' || o.sheet !== 'health-check') throw new TypeError(`${name}: Gesundheits-Check nicht offen`);
+  return healthSheet(o.answers, o.cleared);
+}
 
 function requireKeypad(ui, name) {
   const o = ui.overlay;
@@ -485,6 +562,53 @@ export const uiActions = Object.freeze({
     if (!EQUIPMENT.some((e) => e.key === item)) throw new TypeError('ui.wizardToggleEquipment: unbekanntes Gerät');
     const list = w.equipment.includes(item) ? w.equipment.filter((k) => k !== item) : [...w.equipment, item];
     return { ...ui, wizard: sanitizeWizard({ ...w, equipment: list }) };
+  },
+  // Plan-Assistent, „Über Sie“: Erfahrung oder Altersgruppe wählen; ein zweiter Tipp auf dieselbe Wahl hebt sie auf.
+  'ui.wizardProfile'(ui, args = {}) {
+    const w = sanitizeWizard(ui.wizard);
+    const field = args.field;
+    const value = String(args.value ?? '');
+    const allowed = field === 'level' ? PROFILE_LEVELS : field === 'age' ? PROFILE_AGES : null;
+    if (!allowed) throw new TypeError('ui.wizardProfile: unbekanntes Feld');
+    if (!allowed.includes(value)) throw new TypeError('ui.wizardProfile: ungültiger Wert');
+    const profile = { ...(w.profile || {}) };
+    if (profile[field] === value) delete profile[field];
+    else profile[field] = value;
+    return { ...ui, wizard: sanitizeWizard({ ...w, profile }) };
+  },
+  // Gesundheits-Check (0.45.1): eine Frage mit Ja oder Nein beantworten (nur im offenen Blatt).
+  'ui.healthAnswer'(ui, args = {}) {
+    const o = openHealthSheet(ui, 'ui.healthAnswer');
+    const index = Number(args.index);
+    if (!Number.isInteger(index) || index < 0 || index >= HEALTH_QUESTIONS.length) throw new TypeError('ui.healthAnswer: unbekannte Frage');
+    const value = { ja: true, nein: false, true: true, false: false }[String(args.value)];
+    if (typeof value !== 'boolean') throw new TypeError('ui.healthAnswer: Ja oder Nein');
+    const answers = [...o.answers];
+    answers[index] = value;
+    return { ...ui, overlay: healthSheet(answers, o.cleared) };
+  },
+  // „Mit Ärztin/Arzt besprochen und freigegeben“ an/aus (nur nach einem Ja, nie bei „nur unter Aufsicht“).
+  'ui.healthCleared'(ui) {
+    const o = openHealthSheet(ui, 'ui.healthCleared');
+    return { ...ui, overlay: healthSheet(o.answers, !o.cleared) };
+  },
+  // Ergebnis übernehmen: nur das Ergebnis mit Datum merken und das Blatt schließen (alle Fragen beantwortet).
+  // 'clear' = alles Nein, 'doctor' = Ja, ärztlich freigegeben, 'see' = Ja, noch abklären.
+  'ui.wizardHealthCheck'(ui, args = {}, ctx = {}) {
+    if (typeof ctx.now !== 'number') throw new TypeError('ui.wizardHealthCheck: now fehlt');
+    const o = openHealthSheet(ui, 'ui.wizardHealthCheck');
+    const result = healthResult(o.answers, o.cleared);
+    if (!HEALTH_RESULTS.includes(result)) throw new TypeError('ui.wizardHealthCheck: nicht alle Fragen beantwortet');
+    const w = sanitizeWizard(ui.wizard);
+    const check = result === 'see' ? { clear: false, date: localDay(ctx.now) } : { clear: true, date: localDay(ctx.now), ...(result === 'doctor' ? { doctor: true } : {}) };
+    return { ...ui, overlay: null, wizard: sanitizeWizard({ ...w, profile: { ...(w.profile || {}), check } }) };
+  },
+  // „Check löschen“: das gespeicherte Ergebnis entfernen.
+  'ui.wizardHealthDelete'(ui) {
+    const w = sanitizeWizard(ui.wizard);
+    if (!w.profile || !w.profile.check) return ui;
+    const { check, ...rest } = w.profile;
+    return { ...ui, wizard: sanitizeWizard({ ...w, profile: rest }) };
   },
   // Plan-Assistent: Tage, Minuten oder Ort setzen.
   'ui.wizardSet'(ui, args = {}) {

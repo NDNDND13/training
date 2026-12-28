@@ -3,7 +3,7 @@
 
 import { createEmptyData } from '../domain/data.js';
 import { migrate } from '../domain/migrate.js';
-import { restoreUi } from '../domain/ui-state.js';
+import { restoreUi, uiForStorage } from '../domain/ui-state.js';
 
 const UI_PREFIX = 'ui.';
 
@@ -20,7 +20,8 @@ export function createStore({ adapter, actions = {}, uiActions = {}, now, newId,
   async function persist(parts = { data: true, ui: true }) {
     const write = { data: parts.data || dirty.data, ui: parts.ui || dirty.ui };
     try {
-      await adapter.save({ data: write.data ? data : undefined, ui: write.ui ? ui : undefined });
+      // Die Antworten des Gesundheits-Checks bleiben nur im Bildschirm (uiForStorage).
+      await adapter.save({ data: write.data ? data : undefined, ui: write.ui ? uiForStorage(ui) : undefined });
       dirty.data = false;
       dirty.ui = false;
       saveFailed = false;

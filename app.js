@@ -43,6 +43,8 @@ let screenChangedAt = -Infinity;
 function render() {
   const { data, ui, saveFailed } = store.getState();
   if (renderedRoute !== null) scrollByRoute.set(renderedRoute, window.scrollY);
+  // Ein Blatt, das offen bleibt (z. B. Gesundheits-Check: Antwort angetippt), behält seine Scroll-Lage.
+  const sheetTop = root.querySelector('.sheet')?.scrollTop ?? 0;
   speech.setPreferred(ui.coachVoiceName ?? null); // gemerkte Stimme, sonst automatisch die beste
   root.innerHTML = renderApp({ data, ui, saveFailed, catalog, now: now(), voices: speech.voices(), speechSupported: speech.supported });
   // Lage des Bestätigungsdialogs über CSSOM setzen (die Sicherheitsregel CSP verbietet Inline-Styles).
@@ -53,6 +55,8 @@ function render() {
   // Fertig-Bildschirm des Coachs gilt als neuer Bildschirm (Doppeltipp auf „Vor“ trifft nicht „Fertig“).
   const coachDone = parseRoute(ui.route).screen === 'coach-lauf' && Boolean(coachView(ui, now())?.done);
   const key = `${screenKey(ui)}${coachDone ? '|fertig' : ''}`;
+  const sheet = key === renderedScreen ? root.querySelector('.sheet') : null;
+  if (sheet && sheetTop) sheet.scrollTop = sheetTop;
   if (key !== renderedScreen) {
     renderedScreen = key;
     screenChangedAt = performance.now();
@@ -528,7 +532,7 @@ async function adoptGeneratedPlans() {
   adopting = true;
   try {
     const { data, ui } = store.getState();
-    const args = adoptionArgs({ data, ui, catalog }, newId);
+    const args = adoptionArgs({ data, ui, catalog, now: now() }, newId);
     const ok = args.plans.length ? await store.dispatch('adoptPlans', args) : false;
     if (!ok) {
       await store.dispatch('ui.openSheet', { sheet: 'message', title: 'Nicht übernommen', text: 'Die Pläne konnten nicht angelegt werden. Bitte Auswahl ändern und noch einmal versuchen.' });

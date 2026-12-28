@@ -2627,6 +2627,102 @@ button.set-tile {
   margin-top: var(--space-6);
 }
 
+/* „Über Sie“ (0.45.0): Unterfragen, Gesundheits-Check und Ergebniszeile (Text und ✓, nie nur Farbe). */
+.wizard-question {
+  margin: var(--space-5) var(--space-1) var(--space-2);
+  font-size: var(--fs-label);
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.wizard-note--after {
+  margin: var(--space-2) 0 0;
+}
+
+.wizard-check {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 56px;
+  margin-top: var(--space-5);
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+.wizard-health {
+  margin: var(--space-3) var(--space-1) 0;
+  font-size: var(--fs-label);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* Check mit „Ja“: Balken links statt Rahmen – nicht antippbar, soll nicht wie ein Knopf aussehen (fett, nicht nur Farbe) */
+.wizard-health--see {
+  padding: var(--space-1) 0 var(--space-1) var(--space-4);
+  border-left: 4px solid var(--ink-primary);
+}
+
+/* „Check löschen“ unter der Ergebniszeile (Umriss-Knopf, volle Breite) */
+.wizard-check-delete {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: 56px;
+  margin-top: var(--space-3);
+  font-size: var(--fs-label);
+  font-weight: 700;
+}
+
+/* Blatt „Gesundheits-Check“ (0.45.1): Fragen nummeriert, je Frage Ja | Nein ohne Vorauswahl */
+.health-list {
+  margin: var(--space-4) 0 0;
+  padding-left: 1.4em;
+  font-size: var(--fs-body);
+  line-height: 1.35;
+}
+
+.health-q + .health-q {
+  margin-top: var(--space-5);
+}
+
+.health-q__text {
+  margin: 0 0 var(--space-2);
+}
+
+.health-cleared {
+  width: 100%;
+  margin-top: var(--space-5);
+}
+
+/* „Ergebnis übernehmen“, solange eine Frage offen ist: ohne Fläche, graue Schrift – nicht wie „Abbrechen“
+   (die Zeile darüber sagt, wie viele Fragen offen sind) */
+.button-continue:disabled {
+  background: transparent;
+  color: #8E8E93;
+  cursor: default;
+}
+
+/* Gesundheits-Check mit „Ja“: Hinweis über „Warum dieser Plan“, fett und mit dickerem, durchgezogenem Rand
+   (nicht antippbar, darum nicht gestrichelt; nicht nur Farbe) */
+.proposal-note.proposal-note--top {
+  margin: 0 0 var(--space-5);
+  border-width: 3px;
+  border-style: solid;
+  font-weight: 700;
+}
+
+/* Vorschlag: was „Reserve“ heißt und wie lange die Pausen sind */
+.proposal-legend {
+  margin-top: var(--space-5);
+}
+
+.proposal-legend__line {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-label);
+  line-height: 1.35;
+  color: var(--ink-secondary);
+}
+
 .assistant-card {
   border-color: var(--accent);
 }
@@ -2640,7 +2736,8 @@ button.set-tile {
 .proposal-note {
   margin: var(--space-4) 0 0;
   padding: var(--space-3) var(--space-4);
-  border: var(--border) dashed var(--outline);
+  /* nicht antippbar: durchgezogen (gestrichelt heißt in der App „antippbar“) */
+  border: var(--border) solid var(--outline);
   border-radius: var(--radius-md);
   font-size: var(--fs-label);
 }

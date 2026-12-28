@@ -3,7 +3,7 @@
 // jede große Muskelgruppe ≥ 2× pro Woche, Wochenvolumen je Muskel zwischen Unter- und Obergrenze,
 // höchstens 2 Ziele mit Priorität, Zeitmodell je Einheit. Rein und deterministisch (AD-2/AD-4).
 
-import { hasWeight } from './exercises.js';
+import { hasWeight, isPerSide } from './exercises.js';
 
 export const GOALS = Object.freeze([
   { key: 'breiter', label: 'Breiter werden', p1: ['lat', 'schulter_s'], p2: ['ruecken_o', 'schulter_h'] },
@@ -99,8 +99,81 @@ const CORE_KEYS = ['bauch', 'rumpf', 'unt_ruecken'];
 // Bauch und Rumpf zählen gemeinsam als 'core' (Grenzen, Priorität, Sätze je Einheit).
 export const volumeKey = (m) => (m === 'bauch' || m === 'rumpf' ? 'core' : m);
 
+// Profil (0.45.0, Recherche _bmad-output/planning-artifacts/research/recherche-trainingsplaene.md, Abschnitt 6):
+// Trainingserfahrung, Altersgruppe und Ergebnis des Gesundheits-Checks. Ohne Angabe gilt „etwas Erfahrung“.
+export const LEVELS = Object.freeze([
+  Object.freeze({ key: 'neu', label: 'Noch nicht oder weniger als 3 Monate (auch nach über 6 Monaten Pause)', name: 'Einsteiger' }),
+  Object.freeze({ key: 'mittel', label: '3 Monate bis 1 Jahr', name: 'etwas Erfahrung' }),
+  Object.freeze({ key: 'erfahren', label: 'Mehr als 1 Jahr', name: 'Erfahren' }),
+]);
+// 0.45.1: „unter 18“ (Einsteiger-Stufe und Hinweis für Jugendliche); „unter 50“ heißt jetzt „18–49“ (Schlüssel bleibt).
+export const AGE_GROUPS = Object.freeze([
+  Object.freeze({ key: 'u18', label: 'unter 18' }),
+  Object.freeze({ key: 'u50', label: '18–49' }),
+  Object.freeze({ key: '50-64', label: '50–64' }),
+  Object.freeze({ key: '65-74', label: '65–74' }),
+  Object.freeze({ key: '75+', label: 'ab 75' }),
+]);
+export const DEFAULT_LEVEL = 'mittel';
+
+// Gesundheits-Check (0.45.1): eigene, einfache Ja/Nein-Fragen zu den Themen des PAR-Q+ (nicht dessen Wortlaut).
+// Jede Frage wird einzeln beantwortet; die Antworten stehen nur im offenen Blatt und werden nie gespeichert,
+// nur das Ergebnis mit Datum (ui.wizard.profile.check). Frage 6 („nur unter Aufsicht“) gibt nie frei.
+export const HEALTH_QUESTIONS = Object.freeze([
+  'Hat eine Ärztin oder ein Arzt bei Ihnen eine Herzkrankheit oder zu hohen Blutdruck festgestellt – oder nehmen Sie deswegen dauerhaft Medikamente?',
+  'Spüren Sie Schmerzen oder Druck in der Brust – in Ruhe, im Alltag oder bei Anstrengung?',
+  'Haben Sie im letzten Jahr wegen Schwindel das Gleichgewicht oder das Bewusstsein verloren?',
+  'Haben Sie eine andere dauerhafte Krankheit, zum Beispiel Diabetes oder eine Nieren- oder Lungenkrankheit?',
+  'Haben Sie Beschwerden an Knochen, Gelenken oder Rücken, die durch mehr Bewegung schlimmer werden könnten?',
+  'Sollen Sie laut ärztlichem Rat nur unter Aufsicht Sport treiben?',
+]);
+export const SUPERVISION_QUESTION = 5;
+
+// Ergebnis aus den Antworten (true = Ja): alles Nein → 'clear'; ein Ja mit ärztlicher Freigabe (nicht bei Frage 6)
+// → 'doctor'; sonst 'see'. null, solange eine Frage offen ist.
+export function healthResult(answers, cleared = false) {
+  if (!Array.isArray(answers) || answers.length !== HEALTH_QUESTIONS.length || answers.some((a) => typeof a !== 'boolean')) return null;
+  if (!answers.includes(true)) return 'clear';
+  return cleared && !answers[SUPERVISION_QUESTION] ? 'doctor' : 'see';
+}
+
+// Stellgrößen je Stufe (Tabelle 6.3): direkte Sätze je Muskel und Einheit (Remmert 2025), höchstens Sätze je
+// Übung, Sätze der Vorlage (Einsteiger: 2 je Übung, Fragala 2019: Einstieg mit wenigen Sätzen; „mittel“ und
+// „erfahren“: wie die Vorlage), Ziel-Reserve je Übungstyp (Wiederholungen, die noch gingen; Robinson 2024,
+// Halperin 2022) und höchstens Übungen je Einheit (Einsteiger 7, eigene Ableitung, 0.45.1). Die genauen Zahlen
+// sind eine eigene Ableitung aus den Spannen der Recherche, keine Werte aus einer einzelnen Quelle.
+const LEVEL_PARAMS = Object.freeze({
+  neu: Object.freeze({ cap: Object.freeze({ normal: 5, prio: 6 }), maxSets: 3, maxItems: 7, templateSets: Object.freeze({ C: 2, I: 2, K: 2 }), rir: Object.freeze({ C: 3, I: 2, K: 3 }) }),
+  mittel: Object.freeze({ cap: Object.freeze({ normal: 6, prio: 8 }), maxSets: 5, maxItems: Infinity, templateSets: null, rir: Object.freeze({ C: 2, I: 1, K: 2 }) }),
+  erfahren: Object.freeze({ cap: Object.freeze({ normal: 8, prio: 10 }), maxSets: 5, maxItems: Infinity, templateSets: null, rir: Object.freeze({ C: 1, I: 1, K: 2 }) }),
+});
+const OLDER = ['65-74', '75+'];
+
+// Profil → Stufe, mit der der Generator rechnet (use), Grund einer vorsichtigeren Stufe und Ziel-Reserve.
+// Gesundheits-Check mit „Ja“ (ohne ärztliche Freigabe): wie Einsteiger, überall 3 Wdh. Reserve.
+// Ab 75 nur ohne Angabe zur Erfahrung Einsteiger-Stufe (Fragala 2019) – eine gewählte Erfahrung gilt (0.45.1).
+// Unter 18 immer Einsteiger-Stufe (Technik vor Gewicht). Ab 65: mindestens 2 Wdh. Reserve.
+export function resolveProfile(profile) {
+  const p = profile && typeof profile === 'object' && !Array.isArray(profile) ? profile : {};
+  const level = LEVELS.some((l) => l.key === p.level) ? p.level : null;
+  const age = AGE_GROUPS.some((a) => a.key === p.age) ? p.age : null;
+  const c = p.check && typeof p.check === 'object' && typeof p.check.clear === 'boolean' ? p.check : null;
+  const check = c ? (c.clear ? (c.doctor === true ? 'doctor' : 'clear') : 'see') : null;
+  const base = level ?? DEFAULT_LEVEL;
+  const cautious = check === 'see';
+  const youth = age === 'u18';
+  const use = cautious || youth || (age === '75+' && !level) ? 'neu' : base;
+  const reason = cautious ? 'check' : use === base ? null : youth ? 'youth' : 'age';
+  const older = OLDER.includes(age);
+  const rir = {};
+  for (const [t, r] of Object.entries(LEVEL_PARAMS[use].rir)) rir[t] = cautious ? 3 : older ? Math.max(r, 2) : r;
+  return { level, age, check, use, reason, cautious, older, rir };
+}
+
 // Höchstens so viele direkte Sätze je Muskel und Einheit (Remmert 2025); Prioritätsmuskeln etwas mehr.
-export const SESSION_CAP = Object.freeze({ normal: 6, prio: 8 });
+// SESSION_CAP = Stufe „etwas Erfahrung“ (ohne Profil); je Stufe siehe sessionCap.
+export const SESSION_CAP = LEVEL_PARAMS.mittel.cap;
+export const sessionCap = (level = DEFAULT_LEVEL) => (LEVEL_PARAMS[level] ?? LEVEL_PARAMS[DEFAULT_LEVEL]).cap;
 
 // Direkte Sätze (nur Hauptmuskel) einer Einheit für einen Muskel bzw. 'core'.
 export function directSets(items, key) {
@@ -112,17 +185,19 @@ export function pushPull(weekly) {
   return { push: weekly.brust + weekly.schulter_v, pull: weekly.lat + weekly.ruecken_o };
 }
 
-// Wochenvolumen (Sätze, Hauptmuskel 1, Nebenmuskel 0,5): Untergrenze, Basis je Tage, Priorität, Obergrenze.
-// Core zählt als Summe aus Bauch und Rumpf (siehe weeklyVolume).
-export function limits(m, days) {
-  const many = days >= 4;
-  if (BIG.includes(m)) return { min: 6, base: many ? 10 : 8, prio: 16, max: 20 };
-  if (SMALL.includes(m)) return { min: 4, base: many ? 8 : 6, prio: 14, max: 18 };
-  if (m === 'schulter_v') return { min: 4, base: 4, prio: 10, max: 12 };
-  if (m === 'core') return { min: 4, base: 6, prio: 12, max: 16 };
-  if (m === 'unt_ruecken') return { min: 0, base: 2, prio: 6, max: 8 };
-  if (m === 'waden') return { min: 0, base: 0, prio: 6, max: 10 };
-  return { min: 0, base: 0, prio: 0, max: 99 };
+// Wochenvolumen (Sätze, Hauptmuskel 1, Nebenmuskel 0,5): Untergrenze, Basis je Tage (bis 3 | ab 4), Priorität,
+// Obergrenze – je Stufe (Tabelle 6.3 der Recherche 0.45; „mittel“ = bisherige Werte). Core = Bauch + Rumpf.
+const LIMITS = Object.freeze({
+  neu: { big: [4, 6, 8, 12, 16], small: [4, 4, 6, 10, 14], schulter_v: [4, 4, 4, 8, 10], core: [4, 4, 4, 10, 12], unt_ruecken: [0, 2, 2, 4, 6], waden: [0, 0, 0, 4, 8] },
+  mittel: { big: [6, 8, 10, 16, 20], small: [4, 6, 8, 14, 18], schulter_v: [4, 4, 4, 10, 12], core: [4, 6, 6, 12, 16], unt_ruecken: [0, 2, 2, 6, 8], waden: [0, 0, 0, 6, 10] },
+  erfahren: { big: [6, 10, 12, 18, 22], small: [4, 8, 10, 16, 20], schulter_v: [4, 4, 4, 12, 14], core: [4, 6, 6, 14, 18], unt_ruecken: [0, 2, 2, 6, 8], waden: [0, 0, 0, 8, 12] },
+});
+export function limits(m, days, level = DEFAULT_LEVEL) {
+  const table = LIMITS[level] ?? LIMITS[DEFAULT_LEVEL];
+  const row = BIG.includes(m) ? table.big : SMALL.includes(m) ? table.small : table[m];
+  if (!row) return { min: 0, base: 0, prio: 0, max: 99 };
+  const [min, few, many, prio, max] = row;
+  return { min, base: days >= 4 ? many : few, prio, max };
 }
 
 // Übungen: t = Typ (C Grundübung, I Isolation, K Core), h = Hauptmuskeln, n = Nebenmuskeln,
@@ -310,11 +385,33 @@ function dayFits(kind, m) {
   return false;
 }
 
-const MIN_PER_SET = { C: 3, I: 2, K: 1.5 };
+// Zeitmodell (0.45.0, Recherche Regel 15/16): Minuten je Satz samt Pause. Grundübung mit Ziel ≥ 10 Wdh. 2,5
+// (≈ 40 s Satz + 2 min Pause; Singer 2024: > 90 s bringt für Muskelaufbau kaum mehr), mit Ziel ≤ 8 (Kraft) 3,0
+// (2–3 min Pause; ACSM 2009, Schoenfeld 2016), Isolation 2,0, Bauch und Rumpf 1,5.
+// Einseitige Übungen (isPerSide, 0.45.1): erst eine Seite, dann die andere – je Satz 1,6-mal so lange
+// (doppelte Arbeitszeit, die Pause bleibt; eigene Ableitung).
+export const PER_SIDE_FACTOR = 1.6;
+export function minPerSet(id, target) {
+  const ex = EXERCISES[id];
+  const t = target ?? ex.target;
+  const base = ex.t === 'C' ? (ex.mode === 'reps' && t <= 8 ? 3 : 2.5) : ex.t === 'I' ? 2 : 1.5;
+  return isPerSide(id) ? Math.round(base * PER_SIDE_FACTOR * 10) / 10 : base;
+}
 
-// Minuten einer Einheit nach dem Zeitmodell (Aufwärmen 6 min + Aufwärmsatz 2 min + je Übung 1 min Wechsel).
-export function sessionMinutes(items) {
-  return 6 + 2 + items.reduce((sum, it) => sum + 1 + it.sets * MIN_PER_SET[EXERCISES[it.id].t], 0);
+// Aufwärmen: 4 min allgemein + 2 min Aufwärmsätze je Körperbereich mit Grundübung (Beine/Hüfte, Oberkörper).
+// Ganzkörper 8 min wie bisher, Ober- oder Unterkörper-Tag 6 min.
+export function warmupMinutes(items) {
+  const cs = items.map((it) => EXERCISES[it.id]).filter((ex) => ex.t === 'C');
+  const lower = cs.some((ex) => ex.h.some((m) => LOWER.includes(m)));
+  const upper = cs.some((ex) => ex.h.some((m) => !LOWER.includes(m) && !CORE_KEYS.includes(m)));
+  return 4 + (lower ? 2 : 0) + (upper ? 2 : 0);
+}
+
+// Minuten einer Einheit: Aufwärmen + je Übung 1 min Wechsel + Sätze × Minuten je Satz.
+// Das Wdh.-Ziel kommt aus der Übung (it.target), sonst aus targetOf(id), sonst aus dem Standard.
+export function sessionMinutes(items, targetOf = null) {
+  const target = (it) => it.target ?? (targetOf ? targetOf(it.id) : undefined);
+  return warmupMinutes(items) + items.reduce((sum, it) => sum + 1 + it.sets * minPerSet(it.id, target(it)), 0);
 }
 
 // Übung des Generators, die im Katalog steht (ohne Katalog: alle).
@@ -332,6 +429,19 @@ function allowedFor(location, equipment, catalog) {
     if (!inCatalog(id)) return false;
     return location === 'studio' ? !EXERCISES[id].homeOnly : fitsHave(EXERCISES[id], have);
   };
+}
+
+// Technisch anspruchsvolle freie Grundübungen (Recherche PR-P2-2): für Einsteiger nur, wenn nicht JEDER
+// Hauptmuskel eine einfachere erlaubte Übung hat (Maschine, Kabel, Kurzhantel mit Bank, Band, Körpergewicht;
+// Core zählt nicht). keep: Übungen, die trotzdem bleiben (siehe generatePlans: sonst zu wenige Übungen je Einheit).
+// Ergebnis: { allowed, out } mit den entfernten Übungen.
+export const DEMANDING = Object.freeze(['rdl', 'langhantel-kniebeuge', 'langhantel-rdl', 'langhantel-rudern', 'kh-rudern-vorgebeugt', 'kettlebell-swing', 'langhantel-schulterdruecken']);
+function beginnerFilter(allowed, keep = []) {
+  const simpler = (id, m) =>
+    Object.keys(EXERCISES).some((x) => x !== id && !DEMANDING.includes(x) && EXERCISES[x].t !== 'K' && EXERCISES[x].h.includes(m) && allowed(x));
+  const easierFor = (id) => EXERCISES[id].h.every((m) => simpler(id, m));
+  const out = DEMANDING.filter((id) => EXERCISES[id] && allowed(id) && easierFor(id) && !keep.includes(id));
+  return { allowed: (id) => allowed(id) && !out.includes(id), out };
 }
 
 // Geräte, für die es im Katalog mindestens eine Übung des Generators gibt (für die Auswahl im Assistenten).
@@ -414,12 +524,12 @@ const RELATED = Object.freeze({ lat: 'ruecken_o', ruecken_o: 'lat' });
 const substituteFor = (m, plan, allowed) => pickFor(m, plan, allowed) ?? (RELATED[m] ? pickFor(RELATED[m], plan, allowed) : null);
 
 // Ziele gelten in der App je Übung für alle Pläne (AD-3): eine Satzzahl je Übung.
-// Erst das Maximum über die Pläne (1–5), dann jede Einheit auf die Zeit kürzen (fitPlan ändert Sätze überall).
+// Erst das Maximum über die Pläne (1 bis maxSets), dann jede Einheit auf die Zeit kürzen (fitPlan ändert Sätze überall).
 // Alle späteren Schritte ändern Sätze nur noch überall gleich, damit die Satzzahl je Übung eindeutig bleibt.
-function unifySets(plans, fitPlan) {
+function unifySets(plans, fitPlan, maxSets = 5) {
   const max = {};
   for (const p of plans) for (const it of p.items) max[it.id] = Math.max(max[it.id] ?? 0, it.sets);
-  for (const p of plans) for (const it of p.items) it.sets = Math.min(5, Math.max(1, max[it.id]));
+  for (const p of plans) for (const it of p.items) it.sets = Math.min(maxSets, Math.max(1, max[it.id]));
   plans.forEach(fitPlan);
 }
 
@@ -430,10 +540,10 @@ function sanitizeDays(value) {
   return Math.min(DAYS[DAYS.length - 1], Math.max(DAYS[0], n));
 }
 
-// Hauptfunktion. input = { goals: [key…], days, minutes, location: 'studio' | 'home', equipment: [EQUIPMENT-Schlüssel…] }
-// (alte Orte 'home-db'/'home-bw' werden umgedeutet, siehe LEGACY_LOCATIONS).
-// Ergebnis: { plans: [{ key, name, items: [{ id, sets, target, mode }], minutes }], goals, weekly, targets, p1, chosen,
-// location, equipment, missing, noHome, notes, splitName }.
+// Hauptfunktion. input = { goals: [key…], days, minutes, location: 'studio' | 'home', equipment: [EQUIPMENT-Schlüssel…],
+// profile?: { level, age, check: { clear, doctor? } } } (alte Orte 'home-db'/'home-bw' werden umgedeutet, siehe LEGACY_LOCATIONS).
+// Ergebnis: { plans: [{ key, name, items: [{ id, sets, target, mode, rir }], minutes }], goals, weekly, targets, p1, chosen,
+// location, equipment, missing, noHome, notes, splitName, level, profile }. goals ohne rir (nur Anzeige, AD-3).
 export function generatePlans(input, catalog) {
   const days = sanitizeDays(input && input.days);
   const minutes = MINUTES.includes(Number(input && input.minutes)) ? Number(input.minutes) : 60;
@@ -445,23 +555,53 @@ export function generatePlans(input, catalog) {
   const home = location === 'home';
   const goalKeys = Array.isArray(input && input.goals) ? input.goals : [];
   const { valid: validGoals, chosen, p1, p2, strength } = priorities(goalKeys, days);
-  const allowed = allowedFor(location, equipment, catalog);
-  const pool = Object.keys(EXERCISES).filter(allowed);
+  const profile = resolveProfile(input && input.profile);
+  const level = profile.use;
+  const P = LEVEL_PARAMS[level];
+  const beginner = level === 'neu';
+  const lim = (m) => limits(m, days, level);
+  // Vergleich (0.45.1): Einsteiger und Erfahrene gegen „etwas Erfahrung“ mit derselben Eingabe (Sätze pro Woche).
+  // Einsteiger bekommen höchstens 80 % davon und immer weniger (Recherche PR-P1-1: etwa ein Viertel weniger).
+  const reference = level === DEFAULT_LEVEL ? null : countSets(generatePlans({ ...(input || {}), profile: null }, catalog).plans);
+  const beginnerCap = beginner ? Math.min(reference - 1, Math.floor(BEGINNER_SHARE * reference)) : Infinity;
+  const baseAllowed = allowedFor(location, equipment, catalog);
   const directKey = (id, k) => EXERCISES[id].h.some((m) => volumeKey(m) === k);
+  // Erlaubte Übungen; für Einsteiger ohne anspruchsvolle Übungen, die eine einfachere ersetzen kann (keep: doch erlaubt).
+  let allowed;
+  let pool;
+  let hasPull;
+  let enforcePushPull;
+  let fewUpper;
+  let removed = [];
+  const setAllowed = (keep = []) => {
+    if (beginner) ({ allowed, out: removed } = beginnerFilter(baseAllowed, keep));
+    else allowed = baseAllowed;
+    pool = Object.keys(EXERCISES).filter(allowed);
+    // Ziehen ≥ Drücken gilt, außer bei Ziel „Mehr Brust“ und wenn die Ausstattung keine Zugübung hergibt.
+    hasPull = pool.some((id) => PULL_KEYS.some((k) => directKey(id, k)));
+    enforcePushPull = hasPull && !chosen.some((g) => g.key === 'brust');
+    fewUpper = home && pool.filter(isUpper).length < UPPER_MIN;
+  };
+  setAllowed();
   const entryOf = new Map((catalog || []).map((e) => [e.id, e]));
   const nameOfEx = new Map((catalog || []).map((e) => [e.id, e.nm]));
   // Ohne Gewicht in kg (Körpergewicht, Klimmzugstange, Band): das Wdh.-Ziel bleibt auch beim Ziel „Kraft“.
   const bodyweight = (id) => entryOf.has(id) && !hasWeight(entryOf.get(id));
+  // Wdh.-Ziel je Übung: Ziel „Kraft“ 8 Wdh. bei Grundübungen mit Gewicht (Körpergewichtsübungen behalten ihr Ziel);
+  // Einsteiger bleiben bei 10 (Rhea 2003: moderate Lasten, Technik lernen).
+  const targetOf = (id) => {
+    const ex = EXERCISES[id];
+    return strength && level !== 'neu' && ex.t === 'C' && ex.mode === 'reps' && !bodyweight(id) ? 8 : ex.target;
+  };
+  const mins = (items) => sessionMinutes(items, targetOf);
+  const perSet = (id) => minPerSet(id, targetOf(id));
   const notes = [];
-  // Ziehen ≥ Drücken gilt, außer bei Ziel „Mehr Brust“ und wenn die Ausstattung keine Zugübung hergibt.
-  const hasPull = pool.some((id) => PULL_KEYS.some((k) => directKey(id, k)));
-  const enforcePushPull = hasPull && !chosen.some((g) => g.key === 'brust');
 
   // Zielvolumen je Muskel
   const targets = {};
   for (const m of [...Object.keys(MUSCLES), 'core']) {
     if (m === 'bauch' || m === 'rumpf') continue;
-    const l = limits(m, days);
+    const l = lim(m);
     targets[m] = p1.has(m) ? l.prio : p2.has(m) ? Math.min(l.max, l.base + 2) : l.base;
   }
 
@@ -469,13 +609,27 @@ export function generatePlans(input, catalog) {
 
   // Schritte 1–8 für eine Folge von Vorlagen; Ergebnis: Pläne mit { key, name, kind, items }.
   const build = (split) => {
-    // 1. Vorlagen übernehmen, Ort beachten (Ersatz aus derselben Muskelgruppe, sonst Platz streichen)
+    // 1. Vorlagen übernehmen, Ort beachten (Ersatz aus derselben Muskelgruppe, sonst Platz streichen).
+    // Einsteiger (0.45.1): Fällt eine Übung mit mehreren Hauptmuskeln weg (z. B. Kreuzheben: hinterer Oberschenkel
+    // und Gesäß), kommt der Ersatz für den Hauptmuskel, den die Vorlagen am wenigsten direkt trainieren.
+    const coverage = (m) => split.reduce((n, k) => n + TEMPLATES[k].items.filter(([x]) => allowed(x) && EXERCISES[x].h.includes(m)).length, 0);
+    const slotFor = (id, plan) => {
+      const ex = EXERCISES[id];
+      if (!beginner || ex.h.length < 2) return substituteFor(keyOf(id), plan, allowed);
+      const order = ex.h.map((m, i) => [coverage(m), i, m]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+      for (const m of order) {
+        const sub = substituteFor(m, plan, allowed);
+        if (sub) return sub;
+      }
+      return null;
+    };
     const plans = split.map((k) => {
       const t = TEMPLATES[k];
       const plan = { key: t.key, name: t.name, kind: t.kind, items: [] };
       for (const [id, sets] of t.items) {
-        const use = allowed(id) && !plan.items.some((it) => equivalent(it.id, id)) ? id : substituteFor(keyOf(id), plan, allowed);
-        if (use) plan.items.push({ id: use, sets });
+        const use = allowed(id) && !plan.items.some((it) => equivalent(it.id, id)) ? id : slotFor(id, plan);
+        // Einsteiger: 2 Sätze je Übung zum Start (templateSets)
+        if (use) plan.items.push({ id: use, sets: P.templateSets ? Math.min(sets, P.templateSets[EXERCISES[use].t]) : sets });
       }
       return plan;
     });
@@ -490,9 +644,10 @@ export function generatePlans(input, catalog) {
             break;
           }
         }
-      } else if (minutes === 75) {
+      } else if (minutes === 75 && !beginner) {
+        // Einsteiger nicht: kein Auffüllen, nur um die Minuten zu nutzen (0.45.1)
         for (const id of FILL) {
-          if (plan.items.length >= 9) break;
+          if (plan.items.length >= Math.min(9, P.maxItems)) break;
           if (!allowed(id) || !dayFits(plan.kind, keyOf(id)) || plan.items.some((it) => equivalent(it.id, id))) continue;
           plan.items.push({ id, sets: 2 });
         }
@@ -501,9 +656,8 @@ export function generatePlans(input, catalog) {
 
     const type = (it) => EXERCISES[it.id].t;
     const isPrio = (it) => EXERCISES[it.id].h.some((m) => p1.has(volumeKey(m)));
-    const cost = (id, sets) => 1 + sets * MIN_PER_SET[EXERCISES[id].t];
     const last = (plan, pred) => [...plan.items].reverse().find(pred);
-    const byMinutes = () => [...plans].sort((a, b) => sessionMinutes(a.items) - sessionMinutes(b.items));
+    const byMinutes = () => [...plans].sort((a, b) => mins(a.items) - mins(b.items));
 
     // 3. Priorität: Isolation (und Core) der Prioritätsmuskeln mehr Sätze
     for (const m of p1) {
@@ -511,7 +665,7 @@ export function generatePlans(input, catalog) {
       for (const plan of plans) {
         for (const it of plan.items) {
           const ex = EXERCISES[it.id];
-          if (ex.t !== 'C' && ex.h.some((h) => keys.includes(h))) it.sets = Math.max(it.sets, ex.t === 'K' ? 3 : 4);
+          if (ex.t !== 'C' && ex.h.some((h) => keys.includes(h))) it.sets = Math.min(P.maxSets, Math.max(it.sets, ex.t === 'K' ? 3 : 4));
         }
       }
     }
@@ -520,7 +674,7 @@ export function generatePlans(input, catalog) {
     // Eine Übung mit 1 Satz wird gestrichen statt auf 0 Sätze gekürzt.
     const keepsMinimum = (it) => {
       const m = volumeKey(keyOf(it.id));
-      return weeklyVolume(plans)[m] - it.sets >= limits(m, days).min;
+      return weeklyVolume(plans)[m] - it.sets >= lim(m).min;
     };
     const coreItems = (plan, pred = () => true) => plan.items.filter((it) => type(it) === 'K' && pred(it));
     const sameMuscleTwice = (plan, it) => plan.items.filter((x) => EXERCISES[x.id].h[0] === EXERCISES[it.id].h[0]).length > 1;
@@ -544,7 +698,7 @@ export function generatePlans(input, catalog) {
     ];
     const localDec = (it) => { it.sets -= 1; };
     const fitTime = (plan, dec = localDec) => {
-      for (let guard = 0; sessionMinutes(plan.items) > budget && guard < 100; guard++) {
+      for (let guard = 0; mins(plan.items) > budget && guard < 100; guard++) {
         const step = TIME_STEPS.map((s) => ({ s, it: s.find(plan) })).find((x) => x.it);
         if (!step) break;
         if (step.s.remove || step.it.sets <= 1) plan.items.splice(plan.items.indexOf(step.it), 1);
@@ -556,15 +710,28 @@ export function generatePlans(input, catalog) {
     // Zusätzliche Übung für jeden Prioritätsmuskel an ceil(Tage/2) passenden Tagen – nur wenn die Zeit reicht
     for (const m of p1) {
       let added = 0;
-      const need = Math.ceil(days / 2);
+      // Einsteiger: eine Zusatz-Übung je Ziel-Muskel (höchstens 7 Übungen je Einheit; sonst bliebe für spätere Ziel-Muskeln kein Platz)
+      const need = beginner ? 1 : Math.ceil(days / 2);
       for (const plan of byMinutes()) {
         if (added >= need) break;
         if (!dayFits(plan.kind, m)) continue;
         const id = pickFor(m, plan, allowed);
         if (!id) continue;
-        const sets = 3;
+        // Einsteiger mit 7 Übungen: die letzte kleine Übung ohne Ziel macht Platz (sonst keine Zusatz-Übung)
+        let swapped = null;
+        if (plan.items.length >= P.maxItems) {
+          // erst ohne Ziel, sonst eine Ziel-Übung, deren Muskel auch an einem anderen Tag eine eigene Übung hat
+          const small = (it) => type(it) !== 'C' && !it.extra && !BIG.includes(keyOf(it.id));
+          const elsewhere = (it) => plans.some((q) => q !== plan && q.items.some((x) => EXERCISES[x.id].h.some((h) => EXERCISES[it.id].h.includes(h))));
+          swapped = last(plan, (it) => small(it) && !isPrio(it)) ?? last(plan, (it) => small(it) && volumeKey(keyOf(it.id)) !== m && elsewhere(it)) ?? null;
+          if (!swapped) continue;
+          plan.items.splice(plan.items.indexOf(swapped), 1);
+        }
+        const sets = Math.min(3, P.maxSets);
+        // Mit der neuen Übung gerechnet (samt Aufwärmsätzen, wenn sie einen neuen Körperbereich bringt)
+        const fits = () => mins([...plan.items, { id, sets }]) <= budget;
         // Platz schaffen: Sätze/Übungen ohne Priorität kürzen (nie unter die Untergrenze des Muskels)
-        for (let guard = 0; sessionMinutes(plan.items) + cost(id, sets) > budget && guard < 20; guard++) {
+        for (let guard = 0; !fits() && guard < 20; guard++) {
           const victim =
             plan.items.find((it) => type(it) === 'I' && !isPrio(it) && it.sets > 2) ||
             last(plan, (it) => LOW.includes(it.id) && !isPrio(it)) ||
@@ -575,7 +742,10 @@ export function generatePlans(input, catalog) {
           if (victim.sets <= 2 || LOW.includes(victim.id)) plan.items.splice(plan.items.indexOf(victim), 1);
           else victim.sets -= 1;
         }
-        if (sessionMinutes(plan.items) + cost(id, sets) > budget) continue;
+        if (!fits()) {
+          if (swapped) plan.items.push(swapped);
+          continue;
+        }
         const firstC = plan.items.findIndex((it) => type(it) === 'C');
         plan.items.splice(firstC >= 0 ? firstC + 1 : 0, 0, { id, sets, extra: true });
         added++;
@@ -583,20 +753,23 @@ export function generatePlans(input, catalog) {
     }
 
     // 5. Volumen: Untergrenzen auffüllen, Ziehen ≥ Drücken, freie Zeit für das größte Defizit (je Einheit)
-    const capOf = (k) => (p1.has(k) ? SESSION_CAP.prio : SESSION_CAP.normal);
+    const capOf = (k) => (p1.has(k) ? P.cap.prio : P.cap.normal);
+    const setLimit = Math.min(4, P.maxSets);
+    // Ein Satz mehr nur, wenn er noch in die Zeit passt (Minuten je Satz nach dem Zeitmodell).
     const addSetLocal = (m, respectTarget) => {
       for (const plan of byMinutes()) {
         if (!dayFits(plan.kind, m)) continue;
-        if (sessionMinutes(plan.items) + 3 > budget) continue;
         if (directSets(plan.items, m) >= capOf(m)) continue;
-        const it = plan.items.find((x) => directKey(x.id, m) && x.sets < 4);
+        // Die erste Übung, deren nächster Satz noch in die Zeit passt (nicht nur die erste passende)
+        const it = plan.items.find((x) => directKey(x.id, m) && x.sets < setLimit && mins(plan.items) + perSet(x.id) <= budget);
         if (it) {
           it.sets += 1;
           return true;
         }
-        if (respectTarget) continue;
+        if (respectTarget || plan.items.length >= P.maxItems) continue;
+        // Neue Übung mit 2 Sätzen: mit beiden Sätzen und möglichen Aufwärmsätzen rechnen
         const id = pickFor(m, plan, allowed);
-        if (id) {
+        if (id && mins([...plan.items, { id, sets: 2 }]) <= budget) {
           plan.items.push({ id, sets: 2 });
           return true;
         }
@@ -605,7 +778,7 @@ export function generatePlans(input, catalog) {
     };
     for (let round = 0; round < 3; round++) {
       for (const m of Object.keys(targets)) {
-        const min = limits(m, days).min;
+        const min = lim(m).min;
         for (let guard = 0; weeklyVolume(plans)[m] < min && guard < 6 && addSetLocal(m, false); guard++);
       }
     }
@@ -619,7 +792,7 @@ export function generatePlans(input, catalog) {
       const v = weeklyVolume(plans);
       const deficits = Object.keys(targets)
         .map((m) => [m, targets[m] - v[m]])
-        .filter(([m, d]) => d >= 1 && v[m] < limits(m, days).max)
+        .filter(([m, d]) => d >= 1 && v[m] < lim(m).max)
         .sort((a, b) => b[1] - a[1] || (p1.has(b[0]) ? 1 : 0) - (p1.has(a[0]) ? 1 : 0));
       if (!deficits.length || !deficits.some(([m]) => addSetLocal(m, true))) break;
     }
@@ -639,7 +812,7 @@ export function generatePlans(input, catalog) {
       if (s > 1) setAll(id, s - 1);
       else removeFrom(plan, id);
     };
-    unifySets(plans, (p) => fitTime(p, globalDec));
+    unifySets(plans, (p) => fitTime(p, globalDec), P.maxSets);
 
     // 7. Regeln prüfen und reparieren: Obergrenzen je Woche, Sätze je Einheit, Zeit, Ziehen ≥ Drücken.
     const contribution = (id, k) => {
@@ -649,7 +822,7 @@ export function generatePlans(input, catalog) {
     const totalContribution = (id) => EXERCISES[id].h.length + 0.5 * EXERCISES[id].n.length || 1;
     const share = (id, keys) => keys.reduce((s, k) => s + contribution(id, k), 0) / totalContribution(id);
     const usedIds = () => [...new Set(plans.flatMap((p) => p.items.map((it) => it.id)))];
-    const longestWith = (id) => occurrences(id).sort((a, b) => sessionMinutes(b.items) - sessionMinutes(a.items))[0];
+    const longestWith = (id) => occurrences(id).sort((a, b) => mins(b.items) - mins(a.items))[0];
     const isPrioId = (id) => isPrio({ id });
     // Die Übung, die vor allem diese Muskeln trifft, verliert zuerst Sätze.
     const reduceFor = (keys, nonPrioFirst) => {
@@ -664,7 +837,7 @@ export function generatePlans(input, catalog) {
     };
     const overMax = () => {
       const v = weeklyVolume(plans);
-      return Object.keys(v).find((k) => v[k] > limits(k, days).max);
+      return Object.keys(v).find((k) => v[k] > lim(k).max);
     };
     const overCap = (plan) => {
       const keys = [...new Set(plan.items.flatMap((it) => EXERCISES[it.id].h.map(volumeKey)))];
@@ -676,8 +849,8 @@ export function generatePlans(input, catalog) {
     };
     const rulesHold = (skipPushPull = false) => {
       for (const p of plans) {
-        if (sessionMinutes(p.items) > budget || overCap(p)) return false;
-        if (p.items.some((it) => it.sets < 1 || it.sets > 5)) return false;
+        if (mins(p.items) > budget || overCap(p) || p.items.length > P.maxItems) return false;
+        if (p.items.some((it) => it.sets < 1 || it.sets > P.maxSets)) return false;
       }
       return !overMax() && (skipPushPull || !pushOverPull());
     };
@@ -690,14 +863,20 @@ export function generatePlans(input, catalog) {
       return false;
     };
     // Mehr Sätze für Muskel m: vorhandene Übung (überall gleich) oder neue Übung in einem passenden Plan.
-    const addFor = (m, { onlyPlan = null, newOnly = false, skipPushPull = false, maxSets = 4 } = {}) => {
+    // spread (nur Einsteiger, 0.45.1): eine Übung, die schon anderswo mit 3 Sätzen steht, überall auf 2 Sätze und
+    // zusätzlich in diesen Plan – verteilt dieselbe Menge auf mehr Tage.
+    const addFor = (m, { onlyPlan = null, newOnly = false, skipPushPull = false, maxSets = setLimit, spread = false } = {}) => {
       const order = (onlyPlan ? [onlyPlan] : byMinutes()).filter((p) => dayFits(p.kind, m));
       const raises = (limit) =>
         order.flatMap((p) => p.items.filter((it) => directKey(it.id, m) && it.sets < limit).map((it) => it.id)).map((id) => () => setAll(id, setsOf(id) + 1));
+      const spreads = spread
+        ? order.flatMap((p) => candidatesFor(m, p, allowed).filter((id) => setsOf(id) > 2).map((id) => () => { setAll(id, 2); p.items.push({ id, sets: 2 }); }))
+        : [];
       const tries = [
-        ...(newOnly ? [] : raises(3)),
+        ...(newOnly ? [] : raises(Math.min(3, maxSets))),
         ...order.flatMap((p) => candidatesFor(m, p, allowed).map((id) => () => p.items.push({ id, sets: setsOf(id) || 2 }))),
         ...(newOnly ? [] : raises(maxSets)),
+        ...spreads,
       ];
       return tries.some((t) => attempt(t, skipPushPull));
     };
@@ -733,21 +912,21 @@ export function generatePlans(input, catalog) {
     // Untergrenzen, mindestens 4 Übungen je Einheit, Zielvolumen; zu Hause zusätzlich freie Zeit nutzen.
     const fillKeys = Object.keys(targets);
     for (const m of fillKeys) {
-      for (let guard = 0; guard < 10 && weeklyVolume(plans)[m] < limits(m, days).min; guard++) if (!addFor(m)) break;
+      for (let guard = 0; guard < 10 && weeklyVolume(plans)[m] < lim(m).min; guard++) if (!addFor(m)) break;
     }
     for (const plan of plans) {
       for (let guard = 0; guard < 12 && plan.items.length < MIN_ITEMS; guard++) {
         const v = weeklyVolume(plans);
         const order = fillKeys.filter((m) => dayFits(plan.kind, m)).sort((a, b) => targets[b] - v[b] - (targets[a] - v[a]));
         if (order.some((m) => addFor(m, { onlyPlan: plan, newOnly: true }))) continue;
-        // Fehlt nur Zeit (eine Isolation mit 2 Sätzen = 5 Minuten), verliert die längste Übung ohne Priorität einen Satz.
-        if (sessionMinutes(plan.items) + 5 <= budget) break;
+        // Fehlt nur Zeit (eine Isolation mit 2 Sätzen = 1 + 2 × 2 = 5 Minuten), verliert die längste Übung ohne Priorität einen Satz.
+        if (mins(plan.items) + 1 + 2 * minPerSet('S21') <= budget) break;
         const room = [...plan.items].sort((a, b) => Number(isPrio(a)) - Number(isPrio(b)) || b.sets - a.sets).find((it) => it.sets > 2);
         if (!room) break;
         setAll(room.id, room.sets - 1);
       }
     }
-    const fillToward = (goalOf, plansFilter, maxSets = 4) => {
+    const fillToward = (goalOf, plansFilter, maxSets = setLimit) => {
       for (let guard = 0; guard < 60; guard++) {
         const v = weeklyVolume(plans);
         const open = fillKeys
@@ -761,11 +940,127 @@ export function generatePlans(input, catalog) {
       }
     };
     fillToward((m) => targets[m]);
-    if (home) {
+    // Einsteiger füllen nur bis zur Basis-Menge auf – nicht bis zur Prioritäts- oder Obergrenze, nur um Minuten zu nutzen.
+    if (home && !beginner) {
       // Zu Hause gibt es weniger Übungen: freie Zeit für mehr Sätze nutzen – erst bis zur Prioritätsmenge,
       // Einheiten unter 60 % der Zeit danach bis zur Obergrenze (Sätze je Übung bis 5).
-      fillToward((m) => Math.max(targets[m], limits(m, days).prio), (p) => sessionMinutes(p.items) < 0.75 * minutes);
-      fillToward((m) => limits(m, days).max, (p) => sessionMinutes(p.items) < 0.6 * minutes, 5);
+      fillToward((m) => Math.max(targets[m], lim(m).prio), (p) => mins(p.items) < 0.75 * minutes);
+      fillToward((m) => lim(m).max, (p) => mins(p.items) < 0.6 * minutes, P.maxSets);
+    }
+
+    // 9. Einsteiger (0.45.1): jede Untergrenze erreichen, wo es eine Übung gibt (notfalls Platz schaffen), dann
+    // die Gesamtmenge auf höchstens beginnerCap kürzen – nie unter eine Untergrenze und nie unter 4 Übungen.
+    if (beginner) {
+      const snapshot = () => plans.map((p) => p.items.map((it) => ({ ...it })));
+      const restore = (saved) => plans.forEach((p, i) => { p.items = saved[i]; });
+      // Untergrenzen beim Kürzen (oder der Muskel wird nicht weniger): große Muskeln immer ihre Untergrenze; Ziel-Muskeln
+      // `prio` und alle anderen `small` Sätze. Beim Platzschaffen für einen großen Muskel geben zuerst die kleinen nach.
+      let small = 2;
+      let prio = Infinity;
+      const floorOf = (k) => (BIG.includes(k) ? lim(k).min : p1.has(k) ? Math.min(lim(k).base, prio) : Math.min(lim(k).min, small));
+      // Ein Ziel-Muskel behält immer mindestens eine eigene Übung.
+      const prioDirect = () => [...p1].filter((k) => plans.some((p) => p.items.some((it) => directKey(it.id, k))));
+      const minsKept = (before) => {
+        const after = weeklyVolume(plans);
+        return fillKeys.every((k) => after[k] >= before[k] || after[k] >= floorOf(k));
+      };
+      // Einen Satz weniger (überall gleich, nicht unter 2) bzw. die Übung in diesem Plan streichen (drop).
+      const shrink = (plan, it, drop) => {
+        const s = setsOf(it.id);
+        if (!drop && s > 2) setAll(it.id, s - 1);
+        else if ((drop || s <= 2) && plan.items.length > MIN_ITEMS) removeFrom(plan, it.id);
+        else return false;
+        return true;
+      };
+      const tryShrink = (plan, it, drop = false) => {
+        const saved = snapshot();
+        const before = weeklyVolume(plans);
+        const direct = prioDirect().length;
+        if (shrink(plan, it, drop) && rulesHold() && minsKept(before) && prioDirect().length === direct) return true;
+        restore(saved);
+        return false;
+      };
+      const victimOrder = (a, b) =>
+        Number(isPrio(a)) - Number(isPrio(b)) || setsOf(b.id) - setsOf(a.id) || Number(type(a) === 'C') - Number(type(b) === 'C');
+      const surplus = (it) => {
+        const v = weeklyVolume(plans);
+        return Math.min(...EXERCISES[it.id].h.map((m) => v[volumeKey(m)] - floorOf(volumeKey(m))));
+      };
+      const trim = (cap) => {
+        for (let guard = 0; guard < 120 && countSets(plans) > cap; guard++) {
+          const all = plans.flatMap((p) => p.items.map((it) => [p, it]));
+          all.sort(([, a], [, b]) => victimOrder(a, b) || surplus(b) - surplus(a));
+          if (!all.some(([p, it]) => tryShrink(p, it))) break;
+        }
+      };
+      // Mehr Sätze für m; für die Brust notfalls zusammen mit einem Zug-Satz oder einem Satz weniger Schulterdrücken
+      // (Ziehen ≥ Drücken bleibt).
+      const addBalanced = (m, opts = {}) => {
+        if (addFor(m, { ...opts, spread: true })) return true;
+        if (!enforcePushPull || m !== 'brust') return false;
+        const saved = snapshot();
+        const before = weeklyVolume(plans);
+        if (addFor(m, { ...opts, skipPushPull: true, spread: true })) {
+          for (let g = 0; g < 4 && pushOverPull(); g++) {
+            if (PULL_KEYS.some((k) => addFor(k, { skipPushPull: true }))) continue;
+            const press = usedIds().find((id) => directKey(id, 'schulter_v') && setsOf(id) > 2);
+            if (!press) break;
+            setAll(press, setsOf(press) - 1);
+          }
+          if (rulesHold() && minsKept(before)) return true;
+        }
+        restore(saved);
+        return false;
+      };
+      trim(beginnerCap);
+      const minKeys = BIG.filter((m) => pool.some((id) => directKey(id, m)));
+      for (const m of minKeys) {
+        for (let guard = 0; guard < 8 && weeklyVolume(plans)[m] < lim(m).min; guard++) {
+          if (addBalanced(m)) continue;
+          // Platz schaffen: in einem passenden Plan bis zu drei andere Übungen kürzen oder streichen, nach jedem
+          // Schritt neu versuchen; klappt es nicht, bleibt der Plan, wie er war.
+          [small, prio] = [0, lim(m).min];
+          const room = byMinutes()
+            .filter((p) => dayFits(p.kind, m))
+            .some((p) => {
+              const saved = snapshot();
+              for (let step = 0; step < 3; step++) {
+                const victims = [...p.items].filter((it) => !directKey(it.id, m)).sort(victimOrder);
+                // Hat der Plan schon 7 Übungen, hilft nur Streichen; sonst zuerst einen Satz weniger.
+                const modes = p.items.length >= P.maxItems ? [true] : [false, true];
+                if (!victims.some((it) => modes.some((drop) => tryShrink(p, it, drop)))) break;
+                if (addBalanced(m, { onlyPlan: p })) return true;
+              }
+              restore(saved);
+              return false;
+            });
+          [small, prio] = [2, Infinity];
+          if (!room) break;
+        }
+      }
+      trim(beginnerCap);
+      // Immer weniger als mit „etwas Erfahrung“: notfalls dürfen kleine Muskeln mehr verlieren (große nie).
+      if (countSets(plans) >= reference) {
+        small = 0;
+        trim(reference - 1);
+      }
+      // Mindestens 4 Übungen je Einheit: eine Übung dazu, für deren Muskeln eine andere Übung einen Satz abgibt
+      // (sonst wäre die Wochen-Obergrenze der Einsteiger überschritten).
+      for (const plan of plans) {
+        for (let guard = 0; guard < 4 && plan.items.length < MIN_ITEMS; guard++) {
+          const added = fillKeys.some((m) => dayFits(plan.kind, m) && candidatesFor(m, plan, allowed).some((id) => {
+            const saved = snapshot();
+            for (const other of usedIds()) {
+              if (setsOf(other) > 2 && EXERCISES[other].h.some((h) => EXERCISES[id].h.includes(h))) setAll(other, setsOf(other) - 1);
+            }
+            plan.items.push({ id, sets: setsOf(id) || 2 });
+            if (rulesHold()) return true;
+            restore(saved);
+            return false;
+          }));
+          if (!added) break;
+        }
+      }
     }
 
     plans.forEach((p) => sortPlan(p, p1));
@@ -776,15 +1071,32 @@ export function generatePlans(input, catalog) {
   // Oberkörper-, Drück- oder Zieh-Tage). Bleibt mit Ober-/Unterkörper eine Einheit unter 4 Übungen oder
   // unter 60 % der Zeit, rechnet die App auch Ganzkörper und nimmt den Plan mit weniger Mängeln.
   const flaws = (list) =>
-    list.reduce((n, p) => n + (p.items.length < MIN_ITEMS ? 10 : 0) + (sessionMinutes(p.items) < 0.6 * minutes ? 1 : 0), 0);
-  const fewUpper = home && pool.filter(isUpper).length < UPPER_MIN;
-  let fullBody = fewUpper;
-  let plans = build(fullBody ? SPLITS_FULL[days] : SPLITS[days]);
-  if (home && !fullBody && days >= 4 && flaws(plans) > 0) {
-    const alt = build(SPLITS_FULL[days]);
-    if (flaws(alt) < flaws(plans)) {
-      fullBody = true;
-      plans = alt;
+    list.reduce((n, p) => n + (p.items.length < MIN_ITEMS ? 10 : 0) + (mins(p.items) < 0.6 * minutes ? 1 : 0), 0);
+  const buildAll = () => {
+    let full = fewUpper;
+    let list = build(full ? SPLITS_FULL[days] : SPLITS[days]);
+    if (home && !full && days >= 4 && flaws(list) > 0) {
+      const alt = build(SPLITS_FULL[days]);
+      if (flaws(alt) < flaws(list)) {
+        full = true;
+        list = alt;
+      }
+    }
+    return { list, full };
+  };
+  let { list: plans, full: fullBody } = buildAll();
+  // Einsteiger: Bleibt ohne die anspruchsvollen Übungen eine Einheit unter 4 Übungen (z. B. Kettlebell-Swing ohne
+  // Ersatz), bleibt die erste Übung erlaubt, mit der das nicht passiert (0.45.1).
+  const tooFew = (list) => list.some((p) => p.items.length < MIN_ITEMS);
+  if (beginner && tooFew(plans)) {
+    for (const id of [...removed]) {
+      setAllowed([id]);
+      const alt = buildAll();
+      if (!tooFew(alt.list)) {
+        ({ list: plans, full: fullBody } = alt);
+        break;
+      }
+      setAllowed();
     }
   }
   const setsOf = (id) => {
@@ -795,39 +1107,46 @@ export function generatePlans(input, catalog) {
 
   // Hinweis, wenn Muskeln unter der empfohlenen Untergrenze bleiben: ohne passende Übung bzw. zu wenig Zeit
   const finalV = weeklyVolume(plans);
-  const shortOf = Object.keys(targets).filter((m) => limits(m, days).min > 0 && finalV[m] < limits(m, days).min);
+  const shortOf = Object.keys(targets).filter((m) => lim(m).min > 0 && finalV[m] < lim(m).min);
   const hasExercise = (m) => Object.keys(EXERCISES).some((id) => allowed(id) && directKey(id, m));
   const nameOf = (m) => (m === 'core' ? 'Rumpf' : MUSCLES[m]);
   const noTime = shortOf.filter((m) => hasExercise(m));
   const noExercise = home ? [] : shortOf.filter((m) => !hasExercise(m));
   if (noExercise.length) notes.push(`Für ${joinNames(noExercise.map(nameOf))} gibt es keine passende Übung im Katalog.`);
   if (noTime.length) {
-    notes.push(`Für ${joinNames(noTime.map(nameOf))} reicht die Zeit nicht ganz für die empfohlene Wochenmenge. Mehr Minuten pro Training oder ein Tag mehr helfen.`);
+    // Ehrlich (Recherche P2-3): Für Kraft und Gesundheit wirken schon wenige Sätze (Iversen 2021, Nuzzo 2024).
+    // 0.45.1: Muskeln unter 4 Sätzen werden mit ihrer Zahl genannt, statt zu beruhigen.
+    const low = noTime.filter((m) => finalV[m] < 4);
+    const amount = (m) => `${nameOf(m)} (${germanNumber(finalV[m])} ${finalV[m] === 1 ? 'Satz' : 'Sätze'})`;
+    notes.push(
+      (beginner
+        ? `Für ${joinNames(noTime.map(nameOf))} bleibt der Plan zum Start unter der empfohlenen Wochenmenge zum Muskelaufbau. `
+        : `Für ${joinNames(noTime.map(nameOf))} reicht die Zeit nicht ganz für die empfohlene Wochenmenge zum Muskelaufbau. `) +
+      (low.length
+        ? `Schon 4 Sätze pro Muskel und Woche bringen etwas für Kraft und Gesundheit; darunter bleiben hier ${joinNames(low.map(amount))}. `
+        : 'Für Kraft und Gesundheit wirkt der Plan trotzdem – schon 4 Sätze pro Muskel und Woche bringen etwas. ') +
+      (beginner ? 'Mit mehr Erfahrung wächst die Menge.' : 'Mehr Minuten pro Training oder ein Tag mehr helfen beim Muskelaufbau.')
+    );
   }
   // Zu Hause: Muskeln ohne Übung mit dieser Ausstattung (unter der Untergrenze oder Ziel-Muskel) – Hinweis in explainPlan.
   const lacking = [...shortOf, ...[...p1].filter((m) => !shortOf.includes(m))].filter((m) => !hasExercise(m));
   const { missing, noHome } = home ? missingEquipment(lacking, equipment, catalog, nameOfEx) : { missing: [], noHome: [] };
-  if (plans.some((p) => sessionMinutes(p.items) > budget)) {
+  if (plans.some((p) => mins(p.items) > budget)) {
     notes.push(`Eine Einheit dauert etwas länger als ${minutes} Minuten. Lassen Sie bei Zeitmangel die letzte Übung weg.`);
   }
   if (days <= 2 && validGoals.length >= 2) {
     notes.push(`Bei 2 Tagen pro Woche zählt nur Ihr erstes Ziel („${validGoals[0].label}“). Für zwei Ziele wählen Sie 3 oder mehr Tage.`);
   }
 
-  // 9. Ziele je Übung (gelten global, AD-3): eine Satzzahl je Übung
-  const goalOf = (id, sets) => {
-    const ex = EXERCISES[id];
-    // Ziel „Kraft“: 8 Wdh. bei Grundübungen mit Gewicht; Körpergewichtsübungen behalten ihr Ziel.
-    const target = strength && ex.t === 'C' && ex.mode === 'reps' && !bodyweight(id) ? 8 : ex.target;
-    return { sets: Math.min(5, Math.max(1, sets)), target, mode: ex.mode };
-  };
+  // 9. Ziele je Übung (gelten global, AD-3): eine Satzzahl je Übung; Ziel-Reserve nur für die Anzeige (P2-4).
+  const goalOf = (id, sets) => ({ sets: Math.min(P.maxSets, Math.max(1, sets)), target: targetOf(id), mode: EXERCISES[id].mode });
   const goals = Object.fromEntries(usedIds().map((id) => [id, goalOf(id, setsOf(id))]));
   const suffix = location === 'studio' ? '' : ' (zu Hause)';
   const out = plans.map((p) => ({
     key: p.key,
     name: p.name + suffix,
-    items: p.items.map((it) => ({ id: it.id, ...goals[it.id], sets: it.sets })),
-    minutes: Math.round(sessionMinutes(p.items)),
+    items: p.items.map((it) => ({ id: it.id, ...goals[it.id], sets: it.sets, rir: profile.rir[EXERCISES[it.id].t] })),
+    minutes: Math.round(mins(p.items)),
   }));
   if (home && fullBody && days >= 4) {
     notes.push(
@@ -837,6 +1156,15 @@ export function generatePlans(input, catalog) {
     );
   }
   if (Number(input && input.days) > 5) notes.push('Mehr als 5 Trainingstage bringen kaum zusätzlichen Nutzen; der Plan nutzt 5 Tage.');
+  // Profil: Einsteiger an 4–5 Tagen (NSCA-Praxis); Jugendliche; leichtere Varianten für Einsteiger und ab 75.
+  if (beginner && days >= 4) notes.push('Für den Anfang reichen 2–3 Trainingstage pro Woche. Mehr Tage gehen auch, wenn sie Ihnen guttun.');
+  if (profile.age === 'u18') notes.push(YOUTH_NOTE);
+  if (beginner || profile.age === '75+') {
+    const ids = new Set(usedIds());
+    const easier = EASIER_VARIANTS.filter(([id]) => ids.has(id)).map(([, text]) => text);
+    if (easier.length) notes.push(`Leichter geht es so: ${easier.join('; ')}.`);
+  }
+  const total = countSets(out);
   return {
     plans: out,
     goals,
@@ -852,8 +1180,33 @@ export function generatePlans(input, catalog) {
     noHome,
     splitName: fullBody ? 'Ganzkörper' : SPLIT_NAMES[days],
     notes,
+    level,
+    profile: { level: profile.level, age: profile.age, check: profile.check, reason: profile.reason, rir: profile.rir },
+    // Gesundheits-Check mit „Ja“: eigener Hinweis ganz oben im Vorschlag (nicht in notes).
+    caution: profile.cautious ? CAUTION_TEXT : null,
+    // Sätze pro Woche dieses Plans und – mit Profil-Stufe – desselben Plans mit „etwas Erfahrung“ (für ehrliche Texte).
+    total,
+    reference,
   };
 }
+
+// Sätze pro Woche über alle Einheiten.
+function countSets(plans) {
+  return plans.reduce((s, p) => s + p.items.reduce((a, it) => a + it.sets, 0), 0);
+}
+// Einsteiger: höchstens dieser Anteil der Sätze von „etwas Erfahrung“ (eigene Ableitung aus PR-P1-1, ≈ −25 %).
+const BEGINNER_SHARE = 0.8;
+// „2,5“, „3“
+const germanNumber = (v) => String(Math.round(v * 2) / 2).replace('.', ',');
+
+export const CAUTION_TEXT = 'Bitte klären Sie Ihr Training vor dem Start ärztlich ab. Bis dahin plant die App vorsichtig: wie für Einsteiger, mit 3 Wiederholungen Reserve.';
+export const YOUTH_NOTE = 'Für Jugendliche unter 18: bitte mit Trainerin oder Trainer, Technik vor Gewicht, keine Maximalversuche.';
+// Leichtere Varianten (Einsteiger, ab 75), wenn die Übung im Plan steht.
+const EASIER_VARIANTS = Object.freeze([
+  ['liegestuetz', 'Liegestütz an der Wand, auf einer Bank oder auf den Knien'],
+  ['ausfallschritt', 'Ausfallschritt mit Halt an einer Stuhllehne'],
+  ['kniebeuge', 'Kniebeuge auf einen Stuhl zu, bis Sie ihn kurz berühren'],
+]);
 
 // Zu Hause: Für Muskeln ohne eigene Übung (muscles) das kleinste zusätzliche Gerät, mit dem es eine gäbe
 // (bei Gleichstand die bevorzugte Übung aus CANDIDATES). Gleiche Geräte werden zusammengefasst.
@@ -893,22 +1246,35 @@ const joinNames = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} 
 export function explainPlan(result) {
   const days = result.days;
   const nameOf = (m) => (m === 'core' ? 'Bauch und Rumpf' : MUSCLES[m]);
-  const avg = (keys) => Math.round(keys.reduce((s, m) => s + result.weekly[m], 0) / Math.max(1, keys.length));
-  const lines = [`Ihr Plan: ${result.splitName} an ${days} Tagen pro Woche, je etwa ${result.minutes} Minuten.`];
+  // Spanne statt Mittelwert (0.45.1): „etwa 6“ bzw. „etwa 3 bis 9“ – ein Mittelwert würde wenige Sätze verdecken.
+  const avg = (keys) => {
+    const values = keys.map((m) => Math.round(result.weekly[m]));
+    const lo = Math.min(...values);
+    const hi = Math.max(...values);
+    return lo === hi ? `${lo}` : `${lo} bis ${hi}`;
+  };
+  const level = result.level ?? DEFAULT_LEVEL;
+  // Einsteiger: Einheiten bewusst kürzer als gewählt – dann steht die wirkliche Dauer da (ehrlich, 0.45.1).
+  const realMinutes = result.plans.length ? Math.round(result.plans.reduce((s, p) => s + p.minutes, 0) / result.plans.length / 5) * 5 : result.minutes;
+  const shorter = level === 'neu' && realMinutes <= result.minutes - 5;
+  const lines = [`Ihr Plan: ${result.splitName} an ${days} Tagen pro Woche, je etwa ${shorter ? realMinutes : result.minutes} Minuten.`];
+  const profile = profileLines(result);
+  lines.push(...profile);
+  if (shorter) lines.push(`Die Einheiten sind bewusst kürzer als ${result.minutes} Minuten, damit sich Ihr Körper an das Training gewöhnt.`);
   if (result.location === 'home') lines.push(equipmentText(result.equipment));
   const daysWith = (m) => result.plans.filter((p) => p.items.some((it) => [...EXERCISES[it.id].h, ...EXERCISES[it.id].n].includes(m))).length;
   const zero = BIG.filter((m) => !(result.weekly[m] > 0));
   lines.push(
     zero.length
-      ? `Die großen Muskelgruppen arbeiten möglichst an zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Ausnahme mit dieser Ausstattung: ${joinNames(zero.map(nameOf))} (siehe unten). Häufigkeit und genug Sätze pro Woche sind laut aktueller Forschung die wichtigsten Bausteine für mehr Kraft und Muskeln.`
+      ? `Die großen Muskelgruppen arbeiten möglichst an zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Ausnahme mit dieser Ausstattung: ${joinNames(zero.map(nameOf))} (siehe unten). ${CORE_SENTENCE}`
       : BIG.every((m) => daysWith(m) >= 2)
-      ? 'Jede große Muskelgruppe arbeitet an mindestens zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Das und genug Sätze pro Woche sind laut aktueller Forschung die wichtigsten Bausteine für mehr Kraft und Muskeln.'
-      : 'Jede große Muskelgruppe arbeitet möglichst an zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. Das und genug Sätze pro Woche sind laut aktueller Forschung die wichtigsten Bausteine für mehr Kraft und Muskeln.'
+      ? `Jede große Muskelgruppe arbeitet an mindestens zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. ${CORE_SENTENCE}`
+      : `Jede große Muskelgruppe arbeitet möglichst an zwei Tagen pro Woche – direkt oder als mitarbeitender Muskel. ${CORE_SENTENCE}`
   );
   // Nur die Ziele, die wirklich zählen (result.chosen), und nur Muskeln, die wirklich mehr Sätze bekommen
   const goals = result.chosen.map((k) => GOALS.find((g) => g.key === k)).filter((g) => g && g.p1.length);
   const prio = result.p1;
-  const more = prio.filter((m) => result.weekly[m] > limits(m, days).base);
+  const more = prio.filter((m) => result.weekly[m] > limits(m, days, level).base);
   // Muskeln ohne einen einzigen Satz gehören nicht zu „nicht mehr als üblich“ – sie stehen unten bei „fehlt“.
   const less = prio.filter((m) => !more.includes(m) && result.weekly[m] > 0);
   const goalText = (list) => `${list.length > 1 ? 'Ihre Ziele' : 'Ihr Ziel'} „${list.map((g) => g.label).join('“ und „')}“`;
@@ -918,7 +1284,7 @@ export function explainPlan(result) {
     lines.push(`Für ${goalText(goalsMore)} bekommen diese Muskeln mehr Sätze (etwa ${avg(more)} pro Woche) und kommen früh in der Einheit dran, wenn Sie frisch sind: ${joinNames(more.map(nameOf))}.`);
   }
   // Ehrlich: unter der üblichen Menge heißt „weniger als üblich“, nicht „nicht mehr als üblich“.
-  const fewer = less.filter((m) => result.weekly[m] < limits(m, days).base);
+  const fewer = less.filter((m) => result.weekly[m] < limits(m, days, level).base);
   const usual = less.filter((m) => !fewer.includes(m));
   if (usual.length && goals.length) {
     const reason = result.location === 'studio' ? 'reicht die Zeit' : 'reichen zu Hause Zeit oder Übungen';
@@ -943,6 +1309,49 @@ export function explainPlan(result) {
   const none = (result.noHome || []).filter((m) => !along.includes(m));
   if (along.length) lines.push(`Für diese Muskeln gibt es zu Hause keine eigene Übung in der App: ${joinNames(along.map(nameOf))}. Sie arbeiten bei anderen Übungen mit.`);
   if (none.length) lines.push(`Für diese Muskeln gibt es zu Hause keine Übung in der App: ${joinNames(none.map(nameOf))}. Dafür braucht es das Studio.`);
+  // Ehrlich beim Ziel „Bauch und Rumpf“ (Vispute 2011)
+  if (result.chosen.includes('core')) lines.push(BELLY_SENTENCE);
+  return lines;
+}
+
+// Grundsatz nach dem ACSM-Positionspapier 2026 (Currier et al.): gilt für Studio und zu Hause.
+export const CORE_SENTENCE =
+  'Laut dem aktuellen Positionspapier des American College of Sports Medicine (2026) zählen vor allem: regelmäßig trainieren, ' +
+  'jede große Muskelgruppe mindestens zweimal pro Woche, genug Sätze und Sätze, die fordern. Ob Maschine, Hantel oder Band, ist dabei zweitrangig.';
+export const BELLY_SENTENCE =
+  'Bauchübungen machen die Rumpfmuskeln stärker. Bauchfett verschwindet dadurch aber nicht gezielt – dafür zählen Ernährung, Ausdauer und das Training des ganzen Körpers.';
+
+// „2–3 Wiederholungen“, „1 Wiederholung“
+function rirText(rir) {
+  const values = Object.values(rir || {});
+  if (!values.length) return '';
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  return lo === hi ? `${lo} Wiederholung${lo === 1 ? '' : 'en'}` : `${lo}–${hi} Wiederholungen`;
+}
+
+// Ein Satz zur Wirkung des Profils (nur mit Profil-Angaben), ab 65 ein zweiter zu Reserve und Hinweisen.
+// „weniger Sätze“ bzw. „mehr Sätze“ nur, wenn es für diesen Plan stimmt (Vergleich mit „etwas Erfahrung“, 0.45.1).
+export const LEVEL_UP_TEXT = 'Nach etwa 4 Wochen dürfen es 2 Wiederholungen Reserve sein; nach etwa 3 Monaten können Sie einen neuen Plan mit „3 Monate bis 1 Jahr“ erstellen.';
+export function profileLines(result) {
+  const pr = result.profile;
+  if (!pr || (!pr.level && !pr.age && pr.check !== 'see')) return [];
+  const reserve = `${rirText(pr.rir)} Reserve`;
+  const known = Number.isFinite(result.reference) && Number.isFinite(result.total);
+  const fewer = known && result.total < result.reference;
+  const more = known && result.total > result.reference;
+  const start = fewer ? `weniger Sätze zum Start, ${reserve}` : reserve;
+  const lines = [];
+  if (pr.reason === 'check') lines.push(`Vorsichtig geplant wie für Einsteiger: ${fewer ? 'weniger Sätze, ' : ''}${reserve}.`);
+  else if (pr.reason === 'age') {
+    lines.push(`Ohne Angabe zur Erfahrung startet der Plan ab 75 wie für Einsteiger: ${start}. Nach etwa 8 Wochen können Sie bei der Erfahrung „3 Monate bis 1 Jahr“ wählen und einen neuen Plan erstellen.`);
+  } else if (pr.reason === 'youth') lines.push(`Unter 18 plant die App wie für Einsteiger: ${start}.`);
+  else if (result.level === 'neu') lines.push(`Für Einsteiger: ${start}.`, LEVEL_UP_TEXT);
+  else if (result.level === 'erfahren') lines.push(more ? `Für Erfahrene: mehr Sätze, wo die Zeit reicht, ${reserve}.` : `Für Erfahrene: etwa die übliche Satzzahl (mehr passt hier nicht), ${reserve}.`);
+  else if (pr.level) lines.push(`Mit etwas Erfahrung: übliche Satzzahl, ${reserve}.`);
+  if (OLDER.includes(pr.age) && pr.reason !== 'age') {
+    lines.push(`Ab 65: ${pr.reason === 'check' ? '' : 'mindestens 2 Wiederholungen Reserve. '}Tipps zu Tempo und Gleichgewicht stehen unter „Bitte beachten“.`);
+  }
   return lines;
 }
 
@@ -953,12 +1362,49 @@ export function equipmentText(equipment) {
   return `Für Ihre Ausstattung: ${names.join(', ')}. Dazu kommen Übungen mit dem eigenen Körpergewicht.`;
 }
 
+// „Bitte beachten“ (Recherche P1-1, Stand der Evidenz 2026). 0.45.1: Aufwärmen wie im Zeitmodell (4 Minuten),
+// Reserve verweist auf die Werte je Übung und ist richtig herum (Halperin 2022: Man unterschätzt die eigene
+// Reserve), sofort aufhören bei Brustschmerz, Atemnot oder Schwindel, ärztlicher Hinweis mit Gesundheits-Check.
+export const DELOAD_NOTE = 'Wenn Sie sich über mehrere Trainings müde fühlen oder bei vielen Übungen nicht weiterkommen, machen Sie eine leichtere Woche: gleiches Gewicht, etwa halb so viele Sätze. Ohne solche Zeichen reicht das etwa alle 8–10 Wochen.';
 export const SAFETY_NOTES = Object.freeze([
-  'Wärmen Sie sich 5–10 Minuten auf und machen Sie vor der ersten Übung einen leichten Aufwärmsatz.',
+  'Wärmen Sie sich etwa 4 Minuten locker auf, z. B. auf dem Rad. Machen Sie dann vor der ersten Bein- und der ersten Oberkörper-Übung 1–2 leichte Aufwärmsätze.',
   'Starten Sie einen neuen Plan in den ersten zwei Wochen bewusst leicht.',
-  'Hören Sie bei Grundübungen auf, wenn noch 1–3 saubere Wiederholungen möglich wären. Technik geht vor Gewicht.',
+  'Die empfohlene Reserve steht bei jeder Übung: Hören Sie auf, wenn noch so viele saubere Wiederholungen gingen. Bis zum völligen Versagen müssen Sie nicht gehen. Tipp: Die meisten schaffen noch etwas mehr, als sie denken.',
   'Atmen Sie gleichmäßig weiter und pressen Sie nicht – besonders an der Beinpresse.',
   'Stechender Schmerz in Gelenken oder Rücken heißt: sofort aufhören. Muskelbrennen ist normal.',
-  'Planen Sie alle 6–8 Wochen eine leichtere Woche mit etwa halb so vielen Sätzen ein.',
-  'Bei Herz-Kreislauf-Erkrankungen, Bluthochdruck oder Gelenkbeschwerden klären Sie das Training bitte vorher ärztlich ab.',
+  'Bekommen Sie beim Training Brustschmerz, Atemnot oder Schwindel, hören Sie sofort auf und holen Sie Hilfe.',
+  DELOAD_NOTE,
+  'Bei Bluthochdruck, Gelenkbeschwerden, einer Herz-, Stoffwechsel- oder Nierenerkrankung oder Beschwerden bei Belastung klären Sie das Training bitte vorher ärztlich ab. Dabei hilft der Gesundheits-Check im Plan-Assistenten.',
+  'Für die Gesundheit empfiehlt die WHO zusätzlich 150–300 Minuten Ausdauer pro Woche mit mittlerer Anstrengung, z. B. zügiges Gehen oder Radfahren. Das bremst den Muskelaufbau nicht.',
 ]);
+
+// Zusätze je Altersgruppe (Recherche 6.3; Fragala 2019, WHO 2020, Sherrington 2019).
+export const AGE_NOTES = Object.freeze({
+  older: Object.freeze([
+    'Heben Sie bei Grundübungen das Gewicht zügig an und senken Sie es langsam (2–3 Sekunden) ab – das trainiert auch die Schnellkraft für Treppen und Gleichgewicht.',
+    'Die WHO empfiehlt ab 65 an mindestens 3 Tagen pro Woche Übungen für Gleichgewicht und Kraft, z. B. Einbeinstand beim Zähneputzen oder Tai-Chi.',
+  ]),
+  // 0.45.1: passend zu Ziel 10 Wdh. und 3 Wdh. Reserve (10 + 3 = 13)
+  '75+': Object.freeze(['Beginnen Sie mit einem Gewicht, das Sie etwa 13-mal schaffen würden. Steigern Sie erst, wenn sich die Übung sicher anfühlt.']),
+});
+
+// „Bitte beachten“ für einen Vorschlag: allgemeine Hinweise, ab 65 und ab 75 je ein Zusatz.
+// Einsteiger ohne Hinweis auf eine leichtere Woche (Recherche 6.3: kein Entlastungs-Hinweis in den ersten 12 Wochen).
+export function safetyNotes(result) {
+  const age = result && result.profile ? result.profile.age : null;
+  const extra = [...(OLDER.includes(age) ? AGE_NOTES.older : []), ...(age === '75+' ? AGE_NOTES['75+'] : [])];
+  const base = result && result.level === 'neu' ? SAFETY_NOTES.filter((n) => n !== DELOAD_NOTE) : SAFETY_NOTES;
+  return [...base, ...extra];
+}
+
+// Empfohlene Reserve einer Übung (Wiederholungen, die noch gingen) – aus Übungstyp und Profil, nie gespeichert
+// (AD-3). null bei Halteübungen in Sekunden und bei Übungen, die der Plan-Assistent nicht kennt.
+export function recommendedReserve(id, profile, mode) {
+  const ex = EXERCISES[id];
+  if (!ex || (mode ?? ex.mode) === 'secs') return null;
+  return resolveProfile(profile).rir[ex.t];
+}
+
+// Kurze Erklärung im Vorschlag (P2-1, P2-4): was „Reserve“ heißt und wie lange die Pausen sind.
+export const RESERVE_HINT = '„Reserve 2“ heißt: Hören Sie auf, wenn noch etwa 2 saubere Wiederholungen gingen.';
+export const PAUSE_HINT = 'Pausen: Grundübungen etwa 2 Minuten (bei 8 Wiederholungen 2–3), kleine Übungen etwa 1½ Minuten, Bauch und Rumpf etwa 1 Minute.';

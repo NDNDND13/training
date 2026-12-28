@@ -8,6 +8,7 @@ import { renderDialog } from './dialog.js';
 import { weightMode, isPerSide } from '../domain/exercises.js';
 import { weightField, amountField } from './screens/entry.js';
 import { renderCoreSessionSheet, renderCoreWeekSheet } from './screens/coach.js';
+import { renderHealthSheet } from './screens/plan-wizard.js';
 
 function sheet(titleText, body) {
   return (
@@ -139,6 +140,7 @@ function renderSheetOverlay(overlay, view) {
   if (overlay.sheet === 'edit-set') return renderEditSetSheet(overlay, view);
   if (overlay.sheet === 'core-session') return renderCoreSessionSheet(overlay, view);
   if (overlay.sheet === 'core-week') return renderCoreWeekSheet(overlay, view);
+  if (overlay.sheet === 'health-check') return renderHealthSheet(overlay);
   if (extraSheets[overlay.sheet]) return extraSheets[overlay.sheet](overlay, view);
   return '';
 }

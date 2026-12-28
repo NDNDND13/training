@@ -1,9 +1,11 @@
 // „Übungs-Einstellungen“ (#/uebung/<id>, FR-4, FR-13, FR-25): Piktogramm + Muskeln, Ziel (+/−),
 // „Gemessen in“, „Schritte bei + und −“, Gewichtsleiter (Stufen mit Dialog zum Entfernen, „+ Stufe“ über die Zifferntastatur),
 // Geräte-Notiz, „Fortschritt ansehen ›“. Änderungen gelten sofort.
+// 0.45.1: unter dem Ziel die empfohlene Reserve (aus Übungstyp und Profil des Plan-Assistenten, nie gespeichert).
 
 import { findExercise, hasWeight, displayChip, exerciseSettings, weightMode, isPerSide } from '../../domain/exercises.js';
-import { EXERCISES_ROUTE, exerciseSettingsRoute, progressRoute } from '../../domain/ui-state.js';
+import { EXERCISES_ROUTE, exerciseSettingsRoute, progressRoute, wizardForPlan } from '../../domain/ui-state.js';
+import { recommendedReserve } from '../../domain/plan-generator.js';
 import { escapeHtml, formatKg } from '../format.js';
 import { startImage } from '../pictogram.js';
 import { iconCross, iconPen } from '../icons.js';
@@ -64,6 +66,10 @@ export function render(view, { exerciseId }) {
         .join('')}<button type="button" class="ladder-add" data-action="ui.openKeypad" data-target="ladder" data-exercise-id="${id}">+ Stufe</button></div>` +
       (s.ladder.length ? (s.step === 'kg1' ? '' : bigStepHint(s.ladder)) : `<p class="sheet__hint">Noch keine Stufen. Jedes eingetippte Gewicht wird zur Stufe.</p>`)
     : `<p class="placeholder">Diese Übung wird ohne Gewicht gemessen – keine Gewichtsleiter.</p>`;
+  // Empfohlene Reserve: nur für Übungen des Plan-Assistenten in Wiederholungen (Halteübungen ohne)
+  const wizard = view.ui && view.ui.wizard ? wizardForPlan(view.ui.wizard, view.now) : null;
+  const rir = recommendedReserve(entry.id, wizard && wizard.profile, s.mode);
+  const reserve = Number.isInteger(rir) ? `<p class="sheet__hint settings-reserve">Empfohlene Reserve: etwa ${rir} ${rir === 1 ? 'Wiederholung' : 'Wiederholungen'}</p>` : '';
   const note = s.note
     ? `<button type="button" class="note-field" data-action="ui.openSheet" data-sheet="note" data-exercise-id="${id}"><span class="note-field__text">${escapeHtml(s.note)}</span><span class="note-field__edit">Ändern ${iconPen(18)}</span></button>`
     : `<button type="button" class="note-field note-field--empty" data-action="ui.openSheet" data-sheet="note" data-exercise-id="${id}"><span class="note-field__text">+ Notiz</span></button>`;
@@ -72,7 +78,7 @@ export function render(view, { exerciseId }) {
     `<div class="settings-head"><span class="settings-head__pik" aria-hidden="true">${startImage(entry)}</span>` +
     `<span class="settings-head__text">${chip ? `<span class="chip">${escapeHtml(chip)}</span>` : ''}<span class="settings-head__mu">${escapeHtml(entry.mu || '')}</span></span></div>` +
     `<h2 class="section-title">Ziel</h2><div class="settings-card">${goalLine('Sätze', s.sets, 'sets', id)}${goalLine(s.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', s.target, 'target', id)}` +
-    `<p class="sheet__hint">${isPerSide(entry.id) ? `${s.mode === 'secs' ? 'Sekunden' : 'Wiederholungen'} je Seite. ` : ''}Gilt in allen Plänen.</p></div>` +
+    `<p class="sheet__hint">${isPerSide(entry.id) ? `${s.mode === 'secs' ? 'Sekunden' : 'Wiederholungen'} je Seite. ` : ''}Gilt in allen Plänen.</p>${reserve}</div>` +
     `<h2 class="section-title">Gemessen in</h2><div class="mode-row">${modeButton(id, 'reps', s.mode, 'Wiederholungen')}${modeButton(id, 'secs', s.mode, 'Sekunden')}</div>` +
     (bodyweight
       ? `<h2 class="section-title">Zusatzgewicht</h2><div class="mode-row">${extraButton(id, false, s.extraWeight, 'Ohne')}${extraButton(id, true, s.extraWeight, 'Wahlweise')}</div>` +
