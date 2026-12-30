@@ -38,7 +38,7 @@ function screenFor(view, route) {
   if (parsed.screen === 'coach-lauf') return coachScreen.renderRun(view);
   if (parsed.screen === 'vorschlag') return planWizard.renderProposal(view);
   if (parsed.screen === 'hinhoeren') return reserveScreen.render(view);
-  if (parsed.screen === 'uebung') return exerciseSettingsScreen.render(view, { exerciseId: parsed.exerciseId });
+  if (parsed.screen === 'uebung') return exerciseSettingsScreen.render(view, { exerciseId: parsed.exerciseId, back: parsed.back });
   if (parsed.screen === 'heim') {
     const plan = view.data.plans.find((p) => p.id === parsed.planId);
     if (plan) return homeEdit.render(view, { plan });

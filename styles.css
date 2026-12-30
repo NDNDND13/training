@@ -826,8 +826,21 @@ button {
 }
 
 .entry__name {
-  display: -webkit-box;
   margin: 0;
+}
+
+/* Der Name ist ein Knopf zu den Übungs-Einstellungen (0.47.0); er trägt die Zwei-Zeilen-Grenze. */
+.entry__name-link {
+  display: -webkit-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -835,6 +848,10 @@ button {
   -webkit-hyphens: auto;
   hyphens: auto;
   overflow-wrap: anywhere;
+}
+
+.entry__name-more {
+  color: #8E8E93;
 }
 
 .entry__meta {

@@ -398,7 +398,12 @@ function setGoal(data, args = {}, ctx = {}) {
   const exercises = { ...data.exercises, [exerciseId]: { ...own, sets, target, mode } };
   const running = runningTraining(data);
   let trainings = data.trainings;
-  if (running && (running.exerciseIds.includes(exerciseId) || (running.goals && running.goals[exerciseId]))) {
+  // Die Messart wechselt im laufenden Training nur, solange dort noch kein Satz dieser Übung steht
+  // (sonst gälte sie erst beim nächsten Training; Sätze in Wdh. und Sek. gemischt ergäben keinen Sinn).
+  const runningGoal = running && running.goals ? running.goals[exerciseId] : undefined;
+  const hasSets = running ? running.sets.some((s) => s.exerciseId === exerciseId) : false;
+  const keepMode = hasSets && runningGoal && runningGoal.mode !== mode;
+  if (running && !keepMode && (running.exerciseIds.includes(exerciseId) || runningGoal)) {
     trainings = data.trainings.map((t) => (t === running ? { ...t, goals: { ...t.goals, [exerciseId]: { sets, target, mode } } } : t));
   }
   return { ...data, exercises, trainings };

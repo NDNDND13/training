@@ -4,7 +4,7 @@
 import { findExercise, displayChip, exerciseSettings, weightMode, isPerSide } from '../../domain/exercises.js';
 import { entryState, setTiles, lastTimeSet, prefill, projectedSets, MAX_TILES } from '../../domain/entry.js';
 import { previousTrainingFor, setsOf } from '../../domain/training.js';
-import { TRAINING_ROUTE, SECS_STEP } from '../../domain/ui-state.js';
+import { TRAINING_ROUTE, SECS_STEP, entryRoute, exerciseSettingsRoute } from '../../domain/ui-state.js';
 import { escapeHtml, formatKg, setShort } from '../format.js';
 import { stagePictogram } from '../pictogram.js';
 import { iconPen, iconStopwatch, iconMoon, iconSun } from '../icons.js';
@@ -177,7 +177,7 @@ export function render(view, { exerciseId }) {
     `${wakeToggle(view.data)}</div>` +
     `<section class="screen entry" aria-labelledby="screen-title">` +
     // Kopf in zwei festen Zeilen-Blöcken: Name (höchstens 2 Zeilen), darunter Gerätechip | „Satz x von y“.
-    `<div class="entry__head"><h1 class="title entry__name" id="screen-title">${escapeHtml(name)}</h1>` +
+    `<div class="entry__head"><h1 class="title entry__name" id="screen-title"><button type="button" class="entry__name-link" data-action="ui.navigate" data-route="${escapeHtml(exerciseSettingsRoute(exerciseId, entryRoute(exerciseId)))}" aria-label="${escapeHtml(name)}, Einstellungen öffnen">${escapeHtml(name)}<span class="entry__name-more" aria-hidden="true"> ›</span></button></h1>` +
     `<div class="entry__meta">${chip ? `<span class="chip chip--machine">${escapeHtml(chip)}</span>` : ''}` +
     `<p class="entry__progress">${progress}</p></div></div>` +
     `<div class="stage${goal.mode === 'secs' ? ' stage--hold' : ''}" data-action="toggleStageFrame">${stagePictogram(entry)}${stageExtras(view, exerciseId, goal.mode === 'secs' && !allDone)}</div>` +

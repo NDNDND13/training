@@ -6,9 +6,20 @@
 import { findExercise, hasWeight, displayChip, exerciseSettings, weightMode, isPerSide } from '../../domain/exercises.js';
 import { EXERCISES_ROUTE, exerciseSettingsRoute, progressRoute, wizardForPlan } from '../../domain/ui-state.js';
 import { recommendedReserve } from '../../domain/plan-generator.js';
+import { runningTraining } from '../../domain/training.js';
 import { escapeHtml, formatKg } from '../format.js';
 import { startImage } from '../pictogram.js';
 import { iconCross, iconPen } from '../icons.js';
+
+// Laufendes Training mit schon gespeicherten Sätzen in der anderen Messart: Wechsel gilt erst beim nächsten Mal.
+function runningModeHint(data, exerciseId, mode) {
+  const running = runningTraining(data);
+  const goal = running && running.goals ? running.goals[exerciseId] : null;
+  if (!goal || goal.mode === mode || !running.sets.some((x) => x.exerciseId === exerciseId)) return '';
+  const was = goal.mode === 'secs' ? 'Sekunden' : 'Wiederholungen';
+  const now = mode === 'secs' ? 'Sekunden' : 'Wiederholungen';
+  return `<p class="sheet__hint settings-mode-hint">Im laufenden Training bleibt es bei ${was}. ${now} gelten ab dem nächsten Training.</p>`;
+}
 
 function goalLine(label, value, field, id) {
   return (
@@ -47,9 +58,12 @@ function bigStepHint(ladder) {
   return `<p class="sheet__hint">Großer Sprung von ${formatKg(a)} auf ${formatKg(b)} kg (+${pct} %). Eine Zwischenstufe (z. B. ${formatKg(mid)} kg) macht das Steigern leichter – mit „+ Stufe“ hinzufügen.</p>`;
 }
 
-export function render(view, { exerciseId }) {
+export function render(view, { exerciseId, back: backRoute = null }) {
   const entry = findExercise(view.catalog, exerciseId);
-  const back = `<button type="button" class="back-link" data-action="ui.navigate" data-route="${EXERCISES_ROUTE}">‹ Übungen</button>`;
+  // Aus der Erfassung geöffnet: „‹ Zurück“ führt wieder dorthin, sonst zur Übungsliste.
+  const back = backRoute
+    ? `<button type="button" class="back-link" data-action="ui.navigate" data-route="${escapeHtml(backRoute)}">‹ Zurück</button>`
+    : `<button type="button" class="back-link" data-action="ui.navigate" data-route="${EXERCISES_ROUTE}">‹ Übungen</button>`;
   if (!entry) return `${back}<section class="screen"><p class="placeholder">Diese Übung gibt es nicht.</p></section>`;
   const id = escapeHtml(entry.id);
   const s = exerciseSettings(view.data, view.catalog, entry.id);
@@ -80,6 +94,7 @@ export function render(view, { exerciseId }) {
     `<h2 class="section-title">Ziel</h2><div class="settings-card">${goalLine('Sätze', s.sets, 'sets', id)}${goalLine(s.mode === 'secs' ? 'Ziel-Sekunden' : 'Ziel-Wdh.', s.target, 'target', id)}` +
     `<p class="sheet__hint">${isPerSide(entry.id) ? `${s.mode === 'secs' ? 'Sekunden' : 'Wiederholungen'} je Seite. ` : ''}Gilt in allen Plänen.</p>${reserve}</div>` +
     `<h2 class="section-title">Gemessen in</h2><div class="mode-row">${modeButton(id, 'reps', s.mode, 'Wiederholungen')}${modeButton(id, 'secs', s.mode, 'Sekunden')}</div>` +
+    runningModeHint(view.data, entry.id, s.mode) +
     (bodyweight
       ? `<h2 class="section-title">Zusatzgewicht</h2><div class="mode-row">${extraButton(id, false, s.extraWeight, 'Ohne')}${extraButton(id, true, s.extraWeight, 'Wahlweise')}</div>` +
         `<p class="sheet__hint">„Wahlweise“: In der Erfassung gibt es ein Gewichtsfeld; leer heißt ohne Gewicht.</p>`
@@ -89,6 +104,6 @@ export function render(view, { exerciseId }) {
       : '') +
     `<h2 class="section-title">Gewichtsleiter</h2>${ladder}` +
     `<h2 class="section-title">Geräte-Notiz</h2>${note}` +
-    `<button type="button" class="plan-card plan-card--button settings-progress" data-action="ui.navigate" data-route="${escapeHtml(progressRoute(entry.id, exerciseSettingsRoute(entry.id)))}"><span class="plan-card__name">Fortschritt ansehen</span><span class="plan-card__right">›</span></button></section>`
+    `<button type="button" class="plan-card plan-card--button settings-progress" data-action="ui.navigate" data-route="${escapeHtml(progressRoute(entry.id, exerciseSettingsRoute(entry.id, backRoute)))}"><span class="plan-card__name">Fortschritt ansehen</span><span class="plan-card__right">›</span></button></section>`
   );
 }

@@ -59,13 +59,18 @@ export function hasWeight(entry) {
 export const OPTIONAL_WEIGHT_DEFAULTS = Object.freeze({ hyper: Object.freeze([10, 15]), 'russian-twist': Object.freeze([4, 6, 8]) });
 
 // Halteübungen (Modus Sekunden) und ihr Standard-Ziel.
-export const HOLD_DEFAULTS = Object.freeze({ plank: 60, seitstuetz: 30, 'hollow-hold': 30, baerenstand: 20, 'seitstuetz-knie': 30 });
+export const HOLD_DEFAULTS = Object.freeze({
+  plank: 60, seitstuetz: 30, 'hollow-hold': 30, baerenstand: 20, 'seitstuetz-knie': 30,
+  // 0.47.0 (Nik, 30.12.2026): Dehnungen hält man, schnelle Boden-Übungen zählt man schlecht – beide auf Zeit.
+  'beinrueckseite-dehnung': 30, 'hueftbeuger-dehnung': 30, sphinx: 30, kindhaltung: 30, 'knie-zur-brust': 30, 'katze-kuh': 30,
+  crunch: 30, 'reverse-crunch': 30, 'fahrrad-crunch': 30, bergsteiger: 30, beinschere: 30, 'fersen-tippen': 30,
+});
 
 // Abweichendes Standard-Ziel (Wdh.): Core-Übungen, die man üblicherweise mit mehr Wiederholungen macht;
 // Heim-Übungen (0.41.0): Waden, hintere Schulter, Band und Swing mehr, Klimmzüge weniger; Core-Plan (0.41.1): Beine senken, Plank mit Beinheben;
 // Heim-Übungen (0.43.0) siehe unten.
 export const TARGET_DEFAULTS = Object.freeze({
-  'russian-twist': 20, bergsteiger: 20, 'fahrrad-crunch': 20, beinschere: 20, 'reverse-crunch': 12, superman: 12, 'fersen-tippen': 20, 'hueftheben-marsch': 12, 'schulter-tippen': 20, 'knie-ellbogen-stand': 20,
+  'russian-twist': 20, superman: 12, 'hueftheben-marsch': 12, 'schulter-tippen': 20, 'knie-ellbogen-stand': 20,
   'wadenheben-stehend': 15, 'reverse-flys-vorgebeugt': 12, 'trizeps-ueberkopf-kniend': 12, klimmzug: 6, 'band-rudern': 12, 'band-face-pull': 15, 'band-latzug': 12, 'kettlebell-swing': 15,
   'beine-senken': 12, 'plank-beinheben': 12,
   // Heim-Übungen (0.43.0): Band mit mehr Wiederholungen, Negativ-Klimmzug langsam mit wenigen, Langhantel-Curl und Stirndrücken 12

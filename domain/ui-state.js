@@ -40,7 +40,9 @@ export const dayRoute = (trainingId, edit = false) => `#/tag/${encodeURIComponen
 // Fortschritt einer Übung; `back` ist die Seite, zu der „‹ Zurück“ führt.
 export const progressRoute = (exerciseId, back) =>
   `#/fortschritt/${encodeURIComponent(exerciseId)}${back ? `?zurueck=${encodeURIComponent(back)}` : ''}`;
-export const exerciseSettingsRoute = (exerciseId) => `#/uebung/${encodeURIComponent(exerciseId)}`;
+// Einstellungen einer Übung; `back` (nur eine Erfassung) ist die Seite, zu der „‹ Zurück“ führt.
+export const exerciseSettingsRoute = (exerciseId, back) =>
+  `#/uebung/${encodeURIComponent(exerciseId)}${back ? `?zurueck=${encodeURIComponent(back)}` : ''}`;
 export const homeEditRoute = (planId) => `#/heim/${encodeURIComponent(planId)}`;
 
 function decode(part) {
@@ -53,7 +55,7 @@ function decode(part) {
 
 // Zerlegt eine (normalisierte) Route:
 // { screen: 'start'|'verlauf'|'plaene'|'plan-edit'|'picker'|'training'|'entry', planId?, exerciseId? }.
-const EXERCISE_ROUTE_RE = /^#\/uebung\/([^/]+)$/;
+const EXERCISE_ROUTE_RE = /^#\/uebung\/([^/?]+)(?:\?zurueck=(.+))?$/;
 const HOME_ROUTE_RE = /^#\/heim\/([^/]+)$/;
 
 export { editSheetOf };
@@ -74,7 +76,7 @@ export function parseRoute(route) {
     const p = route.match(PROGRESS_ROUTE_RE);
     if (p && decode(p[1])) return { screen: 'fortschritt', exerciseId: decode(p[1]), back: p[2] ? decode(p[2]) : null };
     const x = route.match(EXERCISE_ROUTE_RE);
-    if (x && decode(x[1])) return { screen: 'uebung', exerciseId: decode(x[1]) };
+    if (x && decode(x[1])) return { screen: 'uebung', exerciseId: decode(x[1]), back: x[2] ? decode(x[2]) : null };
     const h = route.match(HOME_ROUTE_RE);
     if (h && decode(h[1])) return { screen: 'heim', planId: decode(h[1]) };
   }
@@ -120,7 +122,10 @@ export function normalizeRoute(hash, data) {
     const okBack = back && parseRoute(back).screen !== 'fortschritt' && back !== DEFAULT_ROUTE ? back : null;
     return progressRoute(parsed.exerciseId, okBack);
   }
-  if (parsed.screen === 'uebung') return exerciseSettingsRoute(parsed.exerciseId);
+  if (parsed.screen === 'uebung') {
+    const back = parsed.back ? normalizeRoute(parsed.back, data) : null;
+    return exerciseSettingsRoute(parsed.exerciseId, back && parseRoute(back).screen === 'entry' ? back : null);
+  }
   if (parsed.screen === 'heim') {
     if (data && Array.isArray(data.plans)) {
       const plan = data.plans.find((p) => p.id === parsed.planId);
@@ -306,7 +311,8 @@ function sanitizeTimer(raw) {
   const durationSecs = raw.kind === 'hold' && Number.isFinite(raw.durationSecs) && raw.durationSecs > 0 ? raw.durationSecs : null;
   if (raw.kind === 'hold' && durationSecs === null) return null;
   const stoppedAt = typeof raw.stoppedAt === 'number' && Number.isFinite(raw.stoppedAt) ? raw.stoppedAt : null;
-  return { kind: raw.kind, startedAt: raw.startedAt, durationSecs, stoppedAt };
+  const leadSecs = raw.kind === 'hold' && Number.isInteger(raw.leadSecs) && raw.leadSecs > 0 && raw.leadSecs <= 10 ? raw.leadSecs : null;
+  return leadSecs ? { kind: raw.kind, startedAt: raw.startedAt, durationSecs, stoppedAt, leadSecs } : { kind: raw.kind, startedAt: raw.startedAt, durationSecs, stoppedAt };
 }
 
 // Liest ein gespeichertes ui-Dokument; Fehlendes wird ergänzt, unbekannte Routen führen zum Start.
@@ -431,6 +437,8 @@ export function wizardForPlan(raw, now) {
 
 // Schrittweite der Sekunden; das Gewicht folgt stepWeight mit der Leiter (AD-13).
 export const SECS_STEP = 5;
+// Vorlauf beim Halten: Zeit zum Hinlegen bzw. In-Position-Gehen, bevor die Haltezeit zählt.
+export const HOLD_LEAD_SECS = 5;
 
 function openHealthSheet(ui, name) {
   const o = ui.overlay;
@@ -655,15 +663,18 @@ export const uiActions = Object.freeze({
     const overlay = ui.route === route ? ui.overlay : null;
     const timer = ui.route === route ? ui.timer ?? null : null;
     const cur = ui.entry;
-    if (cur && cur.exerciseId === exerciseId && cur.setNo === setNo) return { ...ui, route, overlay, timer };
     const p = args.prefill && typeof args.prefill === 'object' ? args.prefill : {};
+    // Messart gewechselt (Wdh. ↔ Sek., z. B. aus den Übungs-Einstellungen): Entwurf und Planungen neu.
+    const kindOf = (v) => (numOrNull(v.secs) !== null ? 'secs' : numOrNull(v.reps) !== null ? 'reps' : null);
+    const switched = Boolean(cur && cur.exerciseId === exerciseId && kindOf(p) && kindOf(cur) && kindOf(p) !== kindOf(cur));
+    if (cur && cur.exerciseId === exerciseId && cur.setNo === setNo && !switched) return { ...ui, route, overlay, timer };
     const entry = {
       exerciseId,
       setNo,
       weight: numOrNull(p.weight),
       reps: numOrNull(p.reps),
       secs: numOrNull(p.secs),
-      planned: cur && cur.exerciseId === exerciseId ? cur.planned ?? {} : {},
+      planned: cur && cur.exerciseId === exerciseId && !switched ? cur.planned ?? {} : {},
       editingSetNo: null,
       extraSetNo: cur && cur.exerciseId === exerciseId && cur.extraSetNo === setNo ? setNo : null,
     };
@@ -673,7 +684,7 @@ export const uiActions = Object.freeze({
   'ui.startTimer'(ui, args = {}, ctx = {}) {
     if (typeof ctx.now !== 'number') throw new TypeError('ui.startTimer: now fehlt');
     const kind = args.kind === 'hold' ? 'hold' : 'pause';
-    const timer = sanitizeTimer({ kind, startedAt: ctx.now, durationSecs: Number(args.durationSecs), stoppedAt: null });
+    const timer = sanitizeTimer({ kind, startedAt: ctx.now, durationSecs: Number(args.durationSecs), stoppedAt: null, leadSecs: kind === 'hold' ? HOLD_LEAD_SECS : null });
     if (!timer) throw new TypeError('ui.startTimer: Dauer fehlt');
     return { ...ui, timer };
   },
@@ -685,6 +696,9 @@ export const uiActions = Object.freeze({
     if (t.kind === 'pause' || t.stoppedAt !== null) return { ...ui, timer: null };
     // Doppeltipp auf „Halten starten“ darf den Halte-Timer nicht gleich wieder stoppen (AD-15)
     if (typeof ctx.now === 'number' && ctx.now - t.startedAt < 800) return ui;
+    // Tipp im Vorlauf bricht das Halten ab (es wurde noch nichts gehalten).
+    const st = typeof ctx.now === 'number' ? timerState(t, ctx.now) : null;
+    if (st && st.lead) return { ...ui, timer: null };
     return { ...ui, timer: { ...t, stoppedAt: ctx.now } };
   },
   'ui.stopTimer'(ui) {

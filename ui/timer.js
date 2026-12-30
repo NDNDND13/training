@@ -9,6 +9,7 @@ export function timerTexts(timer, now) {
   if (!st) return null;
   // Bei Halteübungen steht in der Pause „Halten starten“ anstelle des Hinweises.
   if (st.kind === 'pause') return { label: 'Pause', digits: clockText(st.shown), hint: timer.holdStart ? '' : 'Antippen zum Stoppen', take: '' };
+  if (st.lead) return { label: 'Gleich', digits: String(st.shown), hint: 'In Position gehen', take: '' };
   const label = st.done ? 'Zeit um' : 'Halten';
   const showTake = st.done || st.stopped;
   return {
@@ -26,7 +27,7 @@ export function renderTimer(timer, now, { holdStart = false } = {}) {
   if (!t) return '';
   const attrs =
     ` data-timer-kind="${timer.kind}" data-timer-start="${timer.startedAt}"` +
-    ` data-timer-duration="${timer.durationSecs ?? ''}" data-timer-stopped="${timer.stoppedAt ?? ''}"` +
+    ` data-timer-duration="${timer.durationSecs ?? ''}" data-timer-stopped="${timer.stoppedAt ?? ''}" data-timer-lead="${timer.leadSecs ?? ''}"` +
     (hold ? ' data-timer-hold="1"' : '');
   return (
     `<div class="timer${hold ? ' timer--hold-start' : ''}" role="timer" aria-live="off" data-action="ui.tapTimer"${attrs}>` +
@@ -43,7 +44,7 @@ let ticker = null;
 
 function readTimer(el) {
   const num = (v) => (v === '' || v === undefined ? null : Number(v));
-  return { kind: el.dataset.timerKind, startedAt: num(el.dataset.timerStart), durationSecs: num(el.dataset.timerDuration), stoppedAt: num(el.dataset.timerStopped), holdStart: el.dataset.timerHold === '1' };
+  return { kind: el.dataset.timerKind, startedAt: num(el.dataset.timerStart), durationSecs: num(el.dataset.timerDuration), leadSecs: num(el.dataset.timerLead), stoppedAt: num(el.dataset.timerStopped), holdStart: el.dataset.timerHold === '1' };
 }
 
 function paint(el, now) {
