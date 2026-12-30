@@ -41,6 +41,7 @@
 <body>
 <main>
   <h1>Fünf-Minuten-Test: Die Musik holt Luft</h1>
+  <div class="card"><h2>Runde 1 erledigt</h2><p>Die drei Ansagen haben Ihre Musik jedes Mal gestoppt. Sprache scheidet damit aus. Jetzt bleiben die zwei stillen Dateien.</p></div>
   <p class="muted">Diese Seite prüft nur, ob das iPhone Ihre Musik für etwa zwei Sekunden leiser machen kann, ohne einen Ton zu spielen. An der App ändert sie nichts.</p>
 
   <div class="card">
@@ -48,7 +49,7 @@
     <ol>
       <li>AirPods einsetzen und Musik starten, zum Beispiel in Apple Music oder Spotify.</li>
       <li>Der Lautlos-Schalter ist aus (Aktionstaste nicht auf „Stumm“).</li>
-      <li>Unten auf „Test vorbereiten“ tippen.</li>
+      <li>Unten auf „Test vorbereiten“ tippen. Läuft die Musik danach noch? Wenn nicht, bitte wieder starten und es mir sagen.</li>
     </ol>
     <button class="go" id="prep">Test vorbereiten</button>
     <p class="meta" id="env"></p>
@@ -89,16 +90,13 @@
 <script>
 {
   const DAUER = 2.0; // Sekunden, auf Niks Wunsch (30.12.2026) statt 1 s
-  const KEY = 'audiotest-ergebnis-v1';
+  const KEY = 'audiotest-ergebnis-v2';
   const $ = (id) => document.getElementById(id);
   const synth = window.speechSynthesis;
   const session = navigator.audioSession; // Safari ab iOS 17
   let bereit = false, gewaehlt = null, deutsch = null, audio = null, audioLeise = null, lock = null;
 
   const VARIANTEN = [
-    { id: 'stumm', name: 'Stumme Ansage', text: 'Ansage mit Lautstärke 0', art: 'sprache', vol: 0 },
-    { id: 'fast', name: 'Fast stumme Ansage', text: 'Ansage mit Lautstärke 0,05', art: 'sprache', vol: 0.05 },
-    { id: 'wort', name: 'Leises Wort „weiter“', text: 'Ein leises gesprochenes Wort. Ersatz, falls die stillen Varianten nicht gehen.', art: 'wort', vol: 0.35 },
     { id: 'datei', name: 'Stille Datei', text: 'Zwei Sekunden Stille, das iPhone soll andere Musik dabei leiser stellen', art: 'datei' },
     { id: 'rauschen', name: 'Fast stille Datei', text: 'Wie eben, aber mit kaum hörbarem Rauschen, falls das iPhone reine Stille überspringt', art: 'rauschen' },
   ];
@@ -147,7 +145,6 @@
   // Vorbereiten: im Tipp freischalten, ohne die Musik zu stoppen
   $('prep').addEventListener('click', async () => {
     setzeSession('ambient'); // „ambient“ mischt sich ein und stoppt fremde Musik nicht
-    if (synth) { waehleStimme(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); }
     audio = new Audio(wav(false)); audioLeise = new Audio(wav(true));
     for (const a of [audio, audioLeise]) { a.preload = 'auto'; try { a.muted = true; await a.play(); a.pause(); a.currentTime = 0; a.muted = false; } catch {} }
     bereit = true;
@@ -203,7 +200,7 @@
   // Probe: 20 s fast schwarzer Bildschirm, dann die gewählte Variante
   $('probe').addEventListener('click', async () => {
     if (!bereit) { $('probe').textContent = 'Bitte zuerst oben „Test vorbereiten“'; return; }
-    const id = gewaehlt || 'stumm';
+    const id = gewaehlt || 'datei';
     try { lock = await navigator.wakeLock?.request('screen'); } catch { lock = null; }
     const ende = Date.now() + 20000;
     $('vorhang').classList.add('auf'); $('vtext').textContent = 'Augen zu. Warten Sie auf die Stille in der Musik.';
@@ -220,7 +217,7 @@
 
   function zeigeErgebnis() {
     const text = (a) => (ANTWORTEN.find(([k]) => k === a) || [, 'noch nicht beantwortet'])[1];
-    const z = [`Fünf-Minuten-Test, ${new Date().toLocaleDateString('de-DE')}`, `${env.geraet}, iOS ${env.ios}, ${env.modus}, audioSession: ${env.audioSession ? 'ja' : 'nein'}`];
+    const z = [`Fünf-Minuten-Test, ${new Date().toLocaleDateString('de-DE')}`, `${env.geraet}, iOS ${env.ios}, ${env.modus}, audioSession: ${env.audioSession ? 'ja' : 'nein'}`, 'Runde 1 (drei Ansagen): Musik stoppt jedes Mal'];
     VARIANTEN.forEach((v, i) => z.push(`${i + 1}. ${v.name}${daten[v.id]?.dauer ? ` (${daten[v.id].dauer} s)` : ''}: ${text(daten[v.id]?.antwort)}`));
     const p = daten._probe || {};
     z.push(`Probe mit: ${(VARIANTEN.find((v) => v.id === daten._wahl) || {}).name || 'noch nicht gewählt'}`);
