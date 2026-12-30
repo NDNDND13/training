@@ -385,7 +385,11 @@ export function sanitizeWizard(raw) {
   const { location, equipment } = resolveLocation(w.location, w.equipment);
   const out = { goals, days, minutes, location, equipment };
   // Gemischte Woche (0.48.0): Heim-Tage nur bei 'mixed', 1 bis Tage−1 (Standard 1).
-  if (location === 'mixed') out.homeDays = clampHomeDays(w.homeDays ?? 1, days);
+  if (location === 'mixed') {
+    out.homeDays = clampHomeDays(w.homeDays ?? 1, days);
+    // Eigene Dauer zu Hause (0.50.0): 30, 45, 60 oder 75 Minuten; ohne Wahl wie im Studio.
+    out.homeMinutes = [30, 45, 60, 75].includes(w.homeMinutes) ? w.homeMinutes : minutes;
+  }
   // Matte (0.49.0): standardmäßig vorhanden; nur abgewählt gespeichert (alte Eingaben bleiben, wie sie waren).
   if (w.noMat === true) out.noMat = true;
   // Profil (0.45.0) nur, wenn etwas gewählt ist – alte Eingaben ohne Profil bleiben, wie sie waren.
@@ -645,7 +649,7 @@ export const uiActions = Object.freeze({
     const w = sanitizeWizard(ui.wizard);
     const field = args.field;
     const value = field === 'location' ? String(args.value) : Number(args.value);
-    if (!['days', 'minutes', 'location', 'homeDays'].includes(field)) throw new TypeError('ui.wizardSet: unbekanntes Feld');
+    if (!['days', 'minutes', 'location', 'homeDays', 'homeMinutes'].includes(field)) throw new TypeError('ui.wizardSet: unbekanntes Feld');
     const next = sanitizeWizard({ ...w, [field]: value });
     if (next[field] !== value) throw new TypeError('ui.wizardSet: ungültiger Wert');
     return { ...ui, wizard: next };

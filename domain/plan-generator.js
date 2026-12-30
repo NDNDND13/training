@@ -18,6 +18,8 @@ export const GOALS = Object.freeze([
 
 export const DAYS = Object.freeze([2, 3, 4, 5]);
 export const MINUTES = Object.freeze([45, 60, 75]);
+// Gemischte Woche (0.50.0): eigene Dauer für die Tage zu Hause, auch kurz (z. B. morgens vor der Arbeit).
+export const HOME_MINUTES = Object.freeze([30, 45, 60, 75]);
 export const LOCATIONS = Object.freeze([
   { key: 'studio', label: 'Studio' },
   { key: 'home', label: 'Zu Hause' },
@@ -586,6 +588,7 @@ export function generatePlans(input, catalog) {
   const homeDays = mixed ? clampHomeDays(input && input.homeDays, days) : 0;
   const pattern = mixed ? MIXED_PATTERNS[days][homeDays] : '';
   const homeAt = (i) => pattern[i] === 'H';
+  const homeMinutes = mixed && HOME_MINUTES.includes(Number(input && input.homeMinutes)) ? Number(input.homeMinutes) : minutes;
   const goalKeys = Array.isArray(input && input.goals) ? input.goals : [];
   const { valid: validGoals, chosen, p1, p2, strength } = priorities(goalKeys, days);
   const profile = resolveProfile(input && input.profile);
@@ -657,6 +660,9 @@ export function generatePlans(input, catalog) {
   }
 
   const budget = minutes + 2; // kleine Toleranz; das Zeitmodell rechnet schon mit Puffer
+  // Gemischte Woche (0.50.0): eigene Dauer für die Heim-Tage (auch 30 Min.); sonst gilt `minutes` für jeden Plan.
+  const minutesOf = (p) => (mixed && p.home ? homeMinutes : minutes);
+  const budgetOf = (p) => minutesOf(p) + 2;
 
   // Schritte 1–8 für eine Folge von Vorlagen; Ergebnis: Pläne mit { key, name, kind, items }.
   const build = (split) => {
@@ -689,7 +695,7 @@ export function generatePlans(input, catalog) {
 
     // 2. Dauer: 45 min → letzte Isolation ohne Priorität streichen; 75 min → auffüllen
     for (const plan of plans) {
-      if (minutes === 45) {
+      if (minutesOf(plan) <= 45) {
         for (let i = plan.items.length - 1; i >= 0; i--) {
           const ex = EXERCISES[plan.items[i].id];
           if (ex.t === 'I' && !ex.h.some((m) => p1.has(volumeKey(m)))) {
@@ -697,7 +703,7 @@ export function generatePlans(input, catalog) {
             break;
           }
         }
-      } else if (minutes === 75 && !beginner) {
+      } else if (minutesOf(plan) === 75 && !beginner) {
         // Einsteiger nicht: kein Auffüllen, nur um die Minuten zu nutzen (0.45.1)
         for (const id of FILL) {
           if (plan.items.length >= Math.min(9, P.maxItems)) break;
@@ -751,7 +757,7 @@ export function generatePlans(input, catalog) {
     ];
     const localDec = (it) => { it.sets -= 1; };
     const fitTime = (plan, dec = localDec) => {
-      for (let guard = 0; mins(plan.items) > budget && guard < 100; guard++) {
+      for (let guard = 0; mins(plan.items) > budgetOf(plan) && guard < 100; guard++) {
         const step = TIME_STEPS.map((s) => ({ s, it: s.find(plan) })).find((x) => x.it);
         if (!step) break;
         if (step.s.remove || step.it.sets <= 1) plan.items.splice(plan.items.indexOf(step.it), 1);
@@ -782,7 +788,7 @@ export function generatePlans(input, catalog) {
         }
         const sets = Math.min(3, P.maxSets);
         // Mit der neuen Übung gerechnet (samt Aufwärmsätzen, wenn sie einen neuen Körperbereich bringt)
-        const fits = () => mins([...plan.items, { id, sets }]) <= budget;
+        const fits = () => mins([...plan.items, { id, sets }]) <= budgetOf(plan);
         // Platz schaffen: Sätze/Übungen ohne Priorität kürzen (nie unter die Untergrenze des Muskels)
         for (let guard = 0; !fits() && guard < 20; guard++) {
           const victim =
@@ -814,7 +820,7 @@ export function generatePlans(input, catalog) {
         if (!dayFits(plan.kind, m)) continue;
         if (directSets(plan.items, m) >= capOf(m)) continue;
         // Die erste Übung, deren nächster Satz noch in die Zeit passt (nicht nur die erste passende)
-        const it = plan.items.find((x) => directKey(x.id, m) && x.sets < setLimit && mins(plan.items) + perSet(x.id) <= budget);
+        const it = plan.items.find((x) => directKey(x.id, m) && x.sets < setLimit && mins(plan.items) + perSet(x.id) <= budgetOf(plan));
         if (it) {
           it.sets += 1;
           return true;
@@ -822,7 +828,7 @@ export function generatePlans(input, catalog) {
         if (respectTarget || plan.items.length >= P.maxItems) continue;
         // Neue Übung mit 2 Sätzen: mit beiden Sätzen und möglichen Aufwärmsätzen rechnen
         const id = pickFor(m, plan, allowedIn(plan));
-        if (id && mins([...plan.items, { id, sets: 2 }]) <= budget) {
+        if (id && mins([...plan.items, { id, sets: 2 }]) <= budgetOf(plan)) {
           plan.items.push({ id, sets: 2 });
           return true;
         }
@@ -902,7 +908,7 @@ export function generatePlans(input, catalog) {
     };
     const rulesHold = (skipPushPull = false) => {
       for (const p of plans) {
-        if (mins(p.items) > budget || overCap(p) || p.items.length > P.maxItems) return false;
+        if (mins(p.items) > budgetOf(p) || overCap(p) || p.items.length > P.maxItems) return false;
         if (p.items.some((it) => it.sets < 1 || it.sets > P.maxSets)) return false;
       }
       return !overMax() && (skipPushPull || !pushOverPull());
@@ -973,7 +979,7 @@ export function generatePlans(input, catalog) {
         const order = fillKeys.filter((m) => dayFits(plan.kind, m)).sort((a, b) => targets[b] - v[b] - (targets[a] - v[a]));
         if (order.some((m) => addFor(m, { onlyPlan: plan, newOnly: true }))) continue;
         // Fehlt nur Zeit (eine Isolation mit 2 Sätzen = 1 + 2 × 2 = 5 Minuten), verliert die längste Übung ohne Priorität einen Satz.
-        if (mins(plan.items) + 1 + 2 * minPerSet('S21') <= budget) break;
+        if (mins(plan.items) + 1 + 2 * minPerSet('S21') <= budgetOf(plan)) break;
         const room = [...plan.items].sort((a, b) => Number(isPrio(a)) - Number(isPrio(b)) || b.sets - a.sets).find((it) => it.sets > 2);
         if (!room) break;
         setAll(room.id, room.sets - 1);
@@ -998,8 +1004,8 @@ export function generatePlans(input, catalog) {
       // Zu Hause gibt es weniger Übungen: freie Zeit für mehr Sätze nutzen – erst bis zur Prioritätsmenge,
       // Einheiten unter 60 % der Zeit danach bis zur Obergrenze (Sätze je Übung bis 5). Gemischt nur die Heim-Tage.
       const atHome = (p) => !mixed || p.home;
-      fillToward((m) => Math.max(targets[m], lim(m).prio), (p) => atHome(p) && mins(p.items) < 0.75 * minutes);
-      fillToward((m) => lim(m).max, (p) => atHome(p) && mins(p.items) < 0.6 * minutes, P.maxSets);
+      fillToward((m) => Math.max(targets[m], lim(m).prio), (p) => atHome(p) && mins(p.items) < 0.75 * minutesOf(p));
+      fillToward((m) => lim(m).max, (p) => atHome(p) && mins(p.items) < 0.6 * minutesOf(p), P.maxSets);
     }
 
     // 9. Einsteiger (0.45.1): jede Untergrenze erreichen, wo es eine Übung gibt (notfalls Platz schaffen), dann
@@ -1194,8 +1200,9 @@ export function generatePlans(input, catalog) {
     : mixed
     ? missingEquipment(lackingHome, equipment, catalog, nameOfEx, noMat)
     : { missing: [], noHome: [] };
-  if (plans.some((p) => mins(p.items) > budget)) {
-    notes.push(`Eine Einheit dauert etwas länger als ${minutes} Minuten. Lassen Sie bei Zeitmangel die letzte Übung weg.`);
+  const overTime = plans.find((p) => mins(p.items) > budgetOf(p));
+  if (overTime) {
+    notes.push(`Eine Einheit dauert etwas länger als ${minutesOf(overTime)} Minuten. Lassen Sie bei Zeitmangel die letzte Übung weg.`);
   }
   if (days <= 2 && validGoals.length >= 2) {
     notes.push(`Bei 2 Tagen pro Woche zählt nur Ihr erstes Ziel („${validGoals[0].label}“). Für zwei Ziele wählen Sie 3 oder mehr Tage.`);
@@ -1246,7 +1253,7 @@ export function generatePlans(input, catalog) {
     days,
     minutes,
     location,
-    ...(mixed ? { homeDays } : {}),
+    ...(mixed ? { homeDays, homeMinutes } : {}),
     equipment: home || mixed ? equipment : [],
     ...(noMat ? { noMat: true } : {}),
     missing,
@@ -1331,8 +1338,14 @@ export function explainPlan(result) {
   const level = result.level ?? DEFAULT_LEVEL;
   // Einsteiger: Einheiten bewusst kürzer als gewählt – dann steht die wirkliche Dauer da (ehrlich, 0.45.1).
   const realMinutes = result.plans.length ? Math.round(result.plans.reduce((s, p) => s + p.minutes, 0) / result.plans.length / 5) * 5 : result.minutes;
-  const shorter = level === 'neu' && realMinutes <= result.minutes - 5;
-  const lines = [`Ihr Plan: ${result.splitName} an ${days} Tagen pro Woche, je etwa ${shorter ? realMinutes : result.minutes} Minuten.`];
+  // Gemischte Woche mit eigener Heim-Dauer (0.50.0): beide Dauern nennen.
+  const twoDurations = result.location === 'mixed' && Number.isInteger(result.homeMinutes) && result.homeMinutes !== result.minutes;
+  const shorter = !twoDurations && level === 'neu' && realMinutes <= result.minutes - 5;
+  const lines = [
+    twoDurations
+      ? `Ihr Plan: ${result.splitName} an ${days} Tagen pro Woche, im Studio je etwa ${result.minutes} Minuten, zu Hause je etwa ${result.homeMinutes} Minuten.`
+      : `Ihr Plan: ${result.splitName} an ${days} Tagen pro Woche, je etwa ${shorter ? realMinutes : result.minutes} Minuten.`,
+  ];
   const profile = profileLines(result);
   lines.push(...profile);
   if (shorter) lines.push(`Die Einheiten sind bewusst kürzer als ${result.minutes} Minuten, damit sich Ihr Körper an das Training gewöhnt.`);

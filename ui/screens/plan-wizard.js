@@ -6,7 +6,7 @@
 // 0.45.1: Gesundheits-Check Frage für Frage (Antworten nur im offenen Blatt), Ergebnis löschbar, gilt 12 Monate.
 
 import {
-  GOALS, DAYS, MINUTES, LOCATIONS, EQUIPMENT, MUSCLES, LEVELS, AGE_GROUPS, HEALTH_QUESTIONS, SUPERVISION_QUESTION, healthResult,
+  GOALS, DAYS, MINUTES, HOME_MINUTES, LOCATIONS, EQUIPMENT, MUSCLES, LEVELS, AGE_GROUPS, HEALTH_QUESTIONS, SUPERVISION_QUESTION, healthResult,
   generatePlans, explainPlan, availableEquipment, effectiveEquipment, MAT_ITEM, safetyNotes, RESERVE_HINT, PAUSE_HINT,
 } from '../../domain/plan-generator.js';
 import { findExercise, exerciseSettings, isPerSide } from '../../domain/exercises.js';
@@ -140,7 +140,11 @@ export function render(view) {
   const homeDays =
     w.location === 'mixed'
       ? `<h2 class="section-title">Davon zu Hause:</h2>${homeDayButtons}` +
-        `<p class="wizard-note wizard-note--after">${w.days - w.homeDays}× im Studio, ${w.homeDays}× zu Hause.</p>`
+        `<p class="wizard-note wizard-note--after">${w.days - w.homeDays}× im Studio, ${w.homeDays}× zu Hause.</p>` +
+        // Eigene Dauer zu Hause (0.50.0), z. B. kürzer morgens vor der Arbeit.
+        `<h2 class="section-title">Wie lange zu Hause?</h2><div class="wizard-row wizard-row--4" role="group" aria-label="Wie lange zu Hause">` +
+        HOME_MINUTES.map((m) => choice('ui.wizardSet', `data-field="homeMinutes" data-value="${m}"`, w.homeMinutes === m, `${m} Min.`)).join('') +
+        '</div>'
       : '';
   const homeSetup =
     w.location === 'home' || w.location === 'mixed'
@@ -156,7 +160,7 @@ export function render(view) {
     aboutSection(w, view.now) +
     `<h2 class="section-title">Was möchten Sie erreichen? <span class="wizard-hint">(höchstens 2 – ein drittes ersetzt das erste)</span></h2><div class="wizard-list">${goals}</div>` +
     `<h2 class="section-title">Wie oft pro Woche?</h2><div class="wizard-row wizard-row--4">${days}</div>` +
-    `<h2 class="section-title">Wie lange pro Training?</h2><div class="wizard-row wizard-row--3">${minutes}</div>${shortTime}` +
+    `<h2 class="section-title">${w.location === 'mixed' ? 'Wie lange im Studio?' : 'Wie lange pro Training?'}</h2><div class="wizard-row wizard-row--3">${minutes}</div>${shortTime}` +
     `<h2 class="section-title">Wo trainieren Sie?</h2><div class="wizard-row wizard-row--3">${places}</div>${homeDays}${homeSetup}` +
     `<button type="button" class="button-continue wizard-go" data-action="ui.navigate" data-route="${PROPOSAL_ROUTE}">Plan erstellen</button></section>`
   );
@@ -207,6 +211,14 @@ function keptGoals(view, result) {
 
 // Kopfzeile: „Studio“, „Zu Hause: Kurzhanteln, flache Hantelbank“ oder „Zu Hause ohne Geräte“;
 // gemischt „2× Studio · 1× zu Hause: Kurzhanteln“ bzw. „2× Studio · 1× zu Hause ohne Geräte“.
+// „60 Min.“ bzw. gemischt mit eigener Heim-Dauer „60 Min. im Studio, 30 Min. zu Hause“ (0.50.0).
+function durationText(result) {
+  if (result.location === 'mixed' && Number.isInteger(result.homeMinutes) && result.homeMinutes !== result.minutes) {
+    return `${result.minutes} Min. im Studio, ${result.homeMinutes} Min. zu Hause`;
+  }
+  return `${result.minutes} Min.`;
+}
+
 export function setupText(result) {
   if (result.location !== 'home' && result.location !== 'mixed') return 'Studio';
   const names = result.equipment.map((k) => EQUIPMENT.find((e) => e.key === k)?.name).filter(Boolean);
@@ -242,7 +254,7 @@ export function renderProposal(view) {
   const caution = result.caution ? `<p class="proposal-note proposal-note--top" role="note">${escapeHtml(result.caution)}</p>` : '';
   return (
     `${back}<section class="screen" aria-labelledby="screen-title"><h1 class="title" id="screen-title">Ihr Vorschlag</h1>` +
-    `<p class="meta">${escapeHtml(goalNames.length ? goalNames.join(' · ') : 'Allgemein fit')} · ${result.days}× pro Woche · ${result.minutes} Min.</p>` +
+    `<p class="meta">${escapeHtml(goalNames.length ? goalNames.join(' · ') : 'Allgemein fit')} · ${result.days}× pro Woche · ${durationText(result)}</p>` +
     `<p class="meta proposal-setup">${escapeHtml(setupText(result))}</p>` +
     caution +
     `<div class="explain"><h2 class="explain__title">Warum dieser Plan</h2>${explainPlan(result).map((l) => `<p class="explain__line">${escapeHtml(l)}</p>`).join('')}</div>` +
