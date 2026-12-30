@@ -6,7 +6,7 @@ import { timerState } from './timer.js';
 import { findProgram, sessionTimeline, sessionElapsed, backTarget, skipTarget } from './coach.js';
 import { CORE_OUTCOMES } from './core-plan.js';
 import { validRef } from './core-plan.js';
-import { EQUIPMENT, resolveLocation, LEVELS, AGE_GROUPS, HEALTH_QUESTIONS, SUPERVISION_QUESTION, healthResult } from './plan-generator.js';
+import { EQUIPMENT, resolveLocation, clampHomeDays, LEVELS, AGE_GROUPS, HEALTH_QUESTIONS, SUPERVISION_QUESTION, healthResult } from './plan-generator.js';
 import { localDay, dayToMs } from './dates.js';
 
 export const DEFAULT_ROUTE = '#/start';
@@ -374,6 +374,7 @@ export function sanitizeCoach(raw) {
 // Eingaben des Plan-Assistenten (AD-5, nur Bildschirm): Ziele (höchstens 2), Tage, Minuten, Ort und
 // Ausstattung zu Hause (0.39.0; bleibt auch bei „Studio“ gemerkt, damit Nik sie nur einmal eingibt).
 // Alte Orte: 'home-db' = zu Hause mit Kurzhanteln und Bank, 'home-bw' = zu Hause ohne Geräte.
+// 0.48.0: Ort 'mixed' (Studio und zu Hause) mit homeDays.
 export const WIZARD_GOALS = Object.freeze(['breiter', 'arme', 'brust', 'schultern', 'beine', 'ruecken', 'core', 'fit']);
 export const WIZARD_DEFAULT = Object.freeze({ goals: [], days: 3, minutes: 60, location: 'studio', equipment: Object.freeze([]) });
 export function sanitizeWizard(raw) {
@@ -383,6 +384,8 @@ export function sanitizeWizard(raw) {
   const minutes = [45, 60, 75].includes(w.minutes) ? w.minutes : WIZARD_DEFAULT.minutes;
   const { location, equipment } = resolveLocation(w.location, w.equipment);
   const out = { goals, days, minutes, location, equipment };
+  // Gemischte Woche (0.48.0): Heim-Tage nur bei 'mixed', 1 bis Tage−1 (Standard 1).
+  if (location === 'mixed') out.homeDays = clampHomeDays(w.homeDays ?? 1, days);
   // Profil (0.45.0) nur, wenn etwas gewählt ist – alte Eingaben ohne Profil bleiben, wie sie waren.
   const profile = sanitizeProfile(w.profile);
   if (profile) out.profile = profile;
@@ -628,12 +631,13 @@ export const uiActions = Object.freeze({
     const { check, ...rest } = w.profile;
     return { ...ui, wizard: sanitizeWizard({ ...w, profile: rest }) };
   },
-  // Plan-Assistent: Tage, Minuten oder Ort setzen.
+  // Plan-Assistent: Tage, Minuten, Ort oder (gemischt) Heim-Tage setzen. Ändern sich die Tage, begrenzt
+  // sanitizeWizard die Heim-Tage neu; beim Wechsel auf 'mixed' gilt 1.
   'ui.wizardSet'(ui, args = {}) {
     const w = sanitizeWizard(ui.wizard);
     const field = args.field;
     const value = field === 'location' ? String(args.value) : Number(args.value);
-    if (!['days', 'minutes', 'location'].includes(field)) throw new TypeError('ui.wizardSet: unbekanntes Feld');
+    if (!['days', 'minutes', 'location', 'homeDays'].includes(field)) throw new TypeError('ui.wizardSet: unbekanntes Feld');
     const next = sanitizeWizard({ ...w, [field]: value });
     if (next[field] !== value) throw new TypeError('ui.wizardSet: ungültiger Wert');
     return { ...ui, wizard: next };

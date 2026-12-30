@@ -21,7 +21,26 @@ export const MINUTES = Object.freeze([45, 60, 75]);
 export const LOCATIONS = Object.freeze([
   { key: 'studio', label: 'Studio' },
   { key: 'home', label: 'Zu Hause' },
+  // 0.48.0: gemischte Woche – homeDays Tage zu Hause, die übrigen im Studio (siehe MIXED_PATTERNS).
+  { key: 'mixed', label: 'Beides' },
 ]);
+
+// Gemischte Woche (0.48.0): Ort je Tag (S = Studio, H = zu Hause) nach Tagen und Heim-Tagen. Studio und zu Hause
+// sind möglichst abwechselnd verteilt; Tag i bekommt die Vorlage i aus SPLITS_FULL (Ganzkörper an jedem Tag).
+export const MIXED_PATTERNS = Object.freeze({
+  2: Object.freeze({ 1: 'SH' }),
+  3: Object.freeze({ 1: 'SHS', 2: 'HSH' }),
+  4: Object.freeze({ 1: 'SHSS', 2: 'SHSH', 3: 'HSHH' }),
+  5: Object.freeze({ 1: 'SSHSS', 2: 'SHSHS', 3: 'HSHSH', 4: 'HHSHH' }),
+});
+
+// Heim-Tage einer gemischten Woche: ganze Zahl von 1 bis Tage−1; ohne gültige Zahl 1.
+export function clampHomeDays(value, days) {
+  const n = Math.round(Number(value));
+  const max = Math.max(1, days - 1);
+  if (value === null || value === '' || !Number.isFinite(n)) return 1;
+  return Math.min(max, Math.max(1, n));
+}
 
 // Ausstattung zu Hause (0.39.0): nur Geräte, für die es im Katalog mindestens eine Übung gibt
 // (siehe availableEquipment). Körpergewicht und eine Matte gehen immer. label = Auswahl,
@@ -55,7 +74,7 @@ export const LEGACY_LOCATIONS = Object.freeze({
 // Ort und Ausstattung aus einer Eingabe (auch alte Werte); unbekannter Ort = Studio.
 export function resolveLocation(location, equipment) {
   if (Object.hasOwn(LEGACY_LOCATIONS, location)) return { location: 'home', equipment: [...LEGACY_LOCATIONS[location]] };
-  return { location: location === 'home' ? 'home' : 'studio', equipment: normalizeEquipment(equipment) };
+  return { location: location === 'home' || location === 'mixed' ? location : 'studio', equipment: normalizeEquipment(equipment) };
 }
 
 // Geräte samt allem, was sie mit abdecken (verstellbare Bank = auch flache Bank).
@@ -540,10 +559,12 @@ function sanitizeDays(value) {
   return Math.min(DAYS[DAYS.length - 1], Math.max(DAYS[0], n));
 }
 
-// Hauptfunktion. input = { goals: [key…], days, minutes, location: 'studio' | 'home', equipment: [EQUIPMENT-Schlüssel…],
+// Hauptfunktion. input = { goals: [key…], days, minutes, location: 'studio' | 'home' | 'mixed', homeDays? (nur 'mixed': 1 bis Tage−1),
+// equipment: [EQUIPMENT-Schlüssel…],
 // profile?: { level, age, check: { clear, doctor? } } } (alte Orte 'home-db'/'home-bw' werden umgedeutet, siehe LEGACY_LOCATIONS).
 // Ergebnis: { plans: [{ key, name, items: [{ id, sets, target, mode, rir }], minutes }], goals, weekly, targets, p1, chosen,
 // location, equipment, missing, noHome, notes, splitName, level, profile }. goals ohne rir (nur Anzeige, AD-3).
+// Gemischt (0.48.0) zusätzlich homeDays und je Plan place: 'studio' | 'home'.
 export function generatePlans(input, catalog) {
   const days = sanitizeDays(input && input.days);
   const minutes = MINUTES.includes(Number(input && input.minutes)) ? Number(input.minutes) : 60;
@@ -553,6 +574,11 @@ export function generatePlans(input, catalog) {
   const offered = new Set(availableEquipment(catalog).map((e) => e.key));
   const equipment = resolved.equipment.filter((k) => offered.has(k));
   const home = location === 'home';
+  // Gemischte Woche (0.48.0): Ort je Tag nach MIXED_PATTERNS; Studio-Tage mit Studio-Übungen, Heim-Tage mit der Ausstattung.
+  const mixed = location === 'mixed';
+  const homeDays = mixed ? clampHomeDays(input && input.homeDays, days) : 0;
+  const pattern = mixed ? MIXED_PATTERNS[days][homeDays] : '';
+  const homeAt = (i) => pattern[i] === 'H';
   const goalKeys = Array.isArray(input && input.goals) ? input.goals : [];
   const { valid: validGoals, chosen, p1, p2, strength } = priorities(goalKeys, days);
   const profile = resolveProfile(input && input.profile);
@@ -564,24 +590,40 @@ export function generatePlans(input, catalog) {
   // Einsteiger bekommen höchstens 80 % davon und immer weniger (Recherche PR-P1-1: etwa ein Viertel weniger).
   const reference = level === DEFAULT_LEVEL ? null : countSets(generatePlans({ ...(input || {}), profile: null }, catalog).plans);
   const beginnerCap = beginner ? Math.min(reference - 1, Math.floor(BEGINNER_SHARE * reference)) : Infinity;
-  const baseAllowed = allowedFor(location, equipment, catalog);
+  const baseAllowed = mixed ? null : allowedFor(location, equipment, catalog);
+  const allowedStudio = mixed ? allowedFor('studio', equipment, catalog) : null;
+  const allowedHome = mixed ? allowedFor('home', equipment, catalog) : null;
   const directKey = (id, k) => EXERCISES[id].h.some((m) => volumeKey(m) === k);
   // Erlaubte Übungen; für Einsteiger ohne anspruchsvolle Übungen, die eine einfachere ersetzen kann (keep: doch erlaubt).
   let allowed;
+  // Gemischte Woche: erlaubte Übungen je Ort; allowed ist dann die Vereinigung (wochenweite Prüfungen).
+  let allowedS = null;
+  let allowedH = null;
   let pool;
   let hasPull;
   let enforcePushPull;
   let fewUpper;
   let removed = [];
   const setAllowed = (keep = []) => {
-    if (beginner) ({ allowed, out: removed } = beginnerFilter(baseAllowed, keep));
+    if (mixed) {
+      // Einsteiger: Filter je Ort, entfernt ist die Vereinigung beider Orte.
+      const s = beginner ? beginnerFilter(allowedStudio, keep) : { allowed: allowedStudio, out: [] };
+      const h = beginner ? beginnerFilter(allowedHome, keep) : { allowed: allowedHome, out: [] };
+      allowedS = s.allowed;
+      allowedH = h.allowed;
+      removed = DEMANDING.filter((id) => s.out.includes(id) || h.out.includes(id));
+      allowed = (id) => allowedS(id) || allowedH(id);
+    } else if (beginner) ({ allowed, out: removed } = beginnerFilter(baseAllowed, keep));
     else allowed = baseAllowed;
     pool = Object.keys(EXERCISES).filter(allowed);
     // Ziehen ≥ Drücken gilt, außer bei Ziel „Mehr Brust“ und wenn die Ausstattung keine Zugübung hergibt.
     hasPull = pool.some((id) => PULL_KEYS.some((k) => directKey(id, k)));
     enforcePushPull = hasPull && !chosen.some((g) => g.key === 'brust');
-    fewUpper = home && pool.filter(isUpper).length < UPPER_MIN;
+    // Gemischt: nur aus dem Heim-Pool und nur für die Hinweise (die Vorlagen sind immer Ganzkörper).
+    fewUpper = home ? pool.filter(isUpper).length < UPPER_MIN : mixed && Object.keys(EXERCISES).filter((id) => allowedH(id) && isUpper(id)).length < UPPER_MIN;
   };
+  // Erlaubte Übungen für einen Plan (gemischt: je nach Ort des Tages; sonst dieselbe Funktion für alle Pläne).
+  const allowedIn = (plan) => (!mixed ? allowed : plan.home ? allowedH : allowedS);
   setAllowed();
   const entryOf = new Map((catalog || []).map((e) => [e.id, e]));
   const nameOfEx = new Map((catalog || []).map((e) => [e.id, e.nm]));
@@ -612,22 +654,24 @@ export function generatePlans(input, catalog) {
     // 1. Vorlagen übernehmen, Ort beachten (Ersatz aus derselben Muskelgruppe, sonst Platz streichen).
     // Einsteiger (0.45.1): Fällt eine Übung mit mehreren Hauptmuskeln weg (z. B. Kreuzheben: hinterer Oberschenkel
     // und Gesäß), kommt der Ersatz für den Hauptmuskel, den die Vorlagen am wenigsten direkt trainieren.
-    const coverage = (m) => split.reduce((n, k) => n + TEMPLATES[k].items.filter(([x]) => allowed(x) && EXERCISES[x].h.includes(m)).length, 0);
+    const coverage = (m) =>
+      split.reduce((n, k, i) => n + TEMPLATES[k].items.filter(([x]) => allowedIn({ home: homeAt(i) })(x) && EXERCISES[x].h.includes(m)).length, 0);
     const slotFor = (id, plan) => {
       const ex = EXERCISES[id];
-      if (!beginner || ex.h.length < 2) return substituteFor(keyOf(id), plan, allowed);
+      if (!beginner || ex.h.length < 2) return substituteFor(keyOf(id), plan, allowedIn(plan));
       const order = ex.h.map((m, i) => [coverage(m), i, m]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
       for (const m of order) {
-        const sub = substituteFor(m, plan, allowed);
+        const sub = substituteFor(m, plan, allowedIn(plan));
         if (sub) return sub;
       }
       return null;
     };
-    const plans = split.map((k) => {
+    const plans = split.map((k, i) => {
       const t = TEMPLATES[k];
       const plan = { key: t.key, name: t.name, kind: t.kind, items: [] };
+      if (mixed) plan.home = homeAt(i);
       for (const [id, sets] of t.items) {
-        const use = allowed(id) && !plan.items.some((it) => equivalent(it.id, id)) ? id : slotFor(id, plan);
+        const use = allowedIn(plan)(id) && !plan.items.some((it) => equivalent(it.id, id)) ? id : slotFor(id, plan);
         // Einsteiger: 2 Sätze je Übung zum Start (templateSets)
         if (use) plan.items.push({ id: use, sets: P.templateSets ? Math.min(sets, P.templateSets[EXERCISES[use].t]) : sets });
       }
@@ -648,7 +692,7 @@ export function generatePlans(input, catalog) {
         // Einsteiger nicht: kein Auffüllen, nur um die Minuten zu nutzen (0.45.1)
         for (const id of FILL) {
           if (plan.items.length >= Math.min(9, P.maxItems)) break;
-          if (!allowed(id) || !dayFits(plan.kind, keyOf(id)) || plan.items.some((it) => equivalent(it.id, id))) continue;
+          if (!allowedIn(plan)(id) || !dayFits(plan.kind, keyOf(id)) || plan.items.some((it) => equivalent(it.id, id))) continue;
           plan.items.push({ id, sets: 2 });
         }
       }
@@ -715,7 +759,7 @@ export function generatePlans(input, catalog) {
       for (const plan of byMinutes()) {
         if (added >= need) break;
         if (!dayFits(plan.kind, m)) continue;
-        const id = pickFor(m, plan, allowed);
+        const id = pickFor(m, plan, allowedIn(plan));
         if (!id) continue;
         // Einsteiger mit 7 Übungen: die letzte kleine Übung ohne Ziel macht Platz (sonst keine Zusatz-Übung)
         let swapped = null;
@@ -768,7 +812,7 @@ export function generatePlans(input, catalog) {
         }
         if (respectTarget || plan.items.length >= P.maxItems) continue;
         // Neue Übung mit 2 Sätzen: mit beiden Sätzen und möglichen Aufwärmsätzen rechnen
-        const id = pickFor(m, plan, allowed);
+        const id = pickFor(m, plan, allowedIn(plan));
         if (id && mins([...plan.items, { id, sets: 2 }]) <= budget) {
           plan.items.push({ id, sets: 2 });
           return true;
@@ -870,11 +914,11 @@ export function generatePlans(input, catalog) {
       const raises = (limit) =>
         order.flatMap((p) => p.items.filter((it) => directKey(it.id, m) && it.sets < limit).map((it) => it.id)).map((id) => () => setAll(id, setsOf(id) + 1));
       const spreads = spread
-        ? order.flatMap((p) => candidatesFor(m, p, allowed).filter((id) => setsOf(id) > 2).map((id) => () => { setAll(id, 2); p.items.push({ id, sets: 2 }); }))
+        ? order.flatMap((p) => candidatesFor(m, p, allowedIn(p)).filter((id) => setsOf(id) > 2).map((id) => () => { setAll(id, 2); p.items.push({ id, sets: 2 }); }))
         : [];
       const tries = [
         ...(newOnly ? [] : raises(Math.min(3, maxSets))),
-        ...order.flatMap((p) => candidatesFor(m, p, allowed).map((id) => () => p.items.push({ id, sets: setsOf(id) || 2 }))),
+        ...order.flatMap((p) => candidatesFor(m, p, allowedIn(p)).map((id) => () => p.items.push({ id, sets: setsOf(id) || 2 }))),
         ...(newOnly ? [] : raises(maxSets)),
         ...spreads,
       ];
@@ -941,11 +985,12 @@ export function generatePlans(input, catalog) {
     };
     fillToward((m) => targets[m]);
     // Einsteiger füllen nur bis zur Basis-Menge auf – nicht bis zur Prioritäts- oder Obergrenze, nur um Minuten zu nutzen.
-    if (home && !beginner) {
+    if ((home || mixed) && !beginner) {
       // Zu Hause gibt es weniger Übungen: freie Zeit für mehr Sätze nutzen – erst bis zur Prioritätsmenge,
-      // Einheiten unter 60 % der Zeit danach bis zur Obergrenze (Sätze je Übung bis 5).
-      fillToward((m) => Math.max(targets[m], lim(m).prio), (p) => mins(p.items) < 0.75 * minutes);
-      fillToward((m) => lim(m).max, (p) => mins(p.items) < 0.6 * minutes, P.maxSets);
+      // Einheiten unter 60 % der Zeit danach bis zur Obergrenze (Sätze je Übung bis 5). Gemischt nur die Heim-Tage.
+      const atHome = (p) => !mixed || p.home;
+      fillToward((m) => Math.max(targets[m], lim(m).prio), (p) => atHome(p) && mins(p.items) < 0.75 * minutes);
+      fillToward((m) => lim(m).max, (p) => atHome(p) && mins(p.items) < 0.6 * minutes, P.maxSets);
     }
 
     // 9. Einsteiger (0.45.1): jede Untergrenze erreichen, wo es eine Übung gibt (notfalls Platz schaffen), dann
@@ -1048,7 +1093,7 @@ export function generatePlans(input, catalog) {
       // (sonst wäre die Wochen-Obergrenze der Einsteiger überschritten).
       for (const plan of plans) {
         for (let guard = 0; guard < 4 && plan.items.length < MIN_ITEMS; guard++) {
-          const added = fillKeys.some((m) => dayFits(plan.kind, m) && candidatesFor(m, plan, allowed).some((id) => {
+          const added = fillKeys.some((m) => dayFits(plan.kind, m) && candidatesFor(m, plan, allowedIn(plan)).some((id) => {
             const saved = snapshot();
             for (const other of usedIds()) {
               if (setsOf(other) > 2 && EXERCISES[other].h.some((h) => EXERCISES[id].h.includes(h))) setAll(other, setsOf(other) - 1);
@@ -1073,6 +1118,8 @@ export function generatePlans(input, catalog) {
   const flaws = (list) =>
     list.reduce((n, p) => n + (p.items.length < MIN_ITEMS ? 10 : 0) + (mins(p.items) < 0.6 * minutes ? 1 : 0), 0);
   const buildAll = () => {
+    // Gemischte Woche: immer Ganzkörper, jeder Tag für sich ausgewogen (Vorlage i für Tag i).
+    if (mixed) return { list: build(SPLITS_FULL[days]), full: true };
     let full = fewUpper;
     let list = build(full ? SPLITS_FULL[days] : SPLITS[days]);
     if (home && !full && days >= 4 && flaws(list) > 0) {
@@ -1130,7 +1177,14 @@ export function generatePlans(input, catalog) {
   }
   // Zu Hause: Muskeln ohne Übung mit dieser Ausstattung (unter der Untergrenze oder Ziel-Muskel) – Hinweis in explainPlan.
   const lacking = [...shortOf, ...[...p1].filter((m) => !shortOf.includes(m))].filter((m) => !hasExercise(m));
-  const { missing, noHome } = home ? missingEquipment(lacking, equipment, catalog, nameOfEx) : { missing: [], noHome: [] };
+  // Gemischt: Muskeln (mit Untergrenze oder Ziel) ohne Übung im Heim-Pool – an den Heim-Tagen fehlen sie.
+  const hasHomeExercise = (m) => Object.keys(EXERCISES).some((id) => allowedH(id) && directKey(id, m));
+  const lackingHome = mixed ? Object.keys(targets).filter((m) => (lim(m).min > 0 || p1.has(m)) && !hasHomeExercise(m)) : [];
+  const { missing, noHome } = home
+    ? missingEquipment(lacking, equipment, catalog, nameOfEx)
+    : mixed
+    ? missingEquipment(lackingHome, equipment, catalog, nameOfEx)
+    : { missing: [], noHome: [] };
   if (plans.some((p) => mins(p.items) > budget)) {
     notes.push(`Eine Einheit dauert etwas länger als ${minutes} Minuten. Lassen Sie bei Zeitmangel die letzte Übung weg.`);
   }
@@ -1142,9 +1196,11 @@ export function generatePlans(input, catalog) {
   const goalOf = (id, sets) => ({ sets: Math.min(P.maxSets, Math.max(1, sets)), target: targetOf(id), mode: EXERCISES[id].mode });
   const goals = Object.fromEntries(usedIds().map((id) => [id, goalOf(id, setsOf(id))]));
   const suffix = location === 'studio' ? '' : ' (zu Hause)';
+  // Gemischt: Ort an jedem Plannamen und als place je Plan.
   const out = plans.map((p) => ({
     key: p.key,
-    name: p.name + suffix,
+    name: p.name + (mixed ? (p.home ? ' (zu Hause)' : ' (Studio)') : suffix),
+    ...(mixed ? { place: p.home ? 'home' : 'studio' } : {}),
     items: p.items.map((it) => ({ id: it.id, ...goals[it.id], sets: it.sets, rir: profile.rir[EXERCISES[it.id].t] })),
     minutes: Math.round(mins(p.items)),
   }));
@@ -1153,6 +1209,12 @@ export function generatePlans(input, catalog) {
       fewUpper
         ? `${equipment.length ? 'Mit Ihrer Ausstattung' : 'Ohne Geräte'} gibt es für den Oberkörper nur wenige Übungen. Deshalb trainieren Sie an jedem Tag den ganzen Körper.`
         : 'Mit getrennten Tagen für Ober- und Unterkörper wären einzelne Einheiten zu kurz. Deshalb trainieren Sie an jedem Tag den ganzen Körper.'
+    );
+  }
+  if (mixed && days >= 4) {
+    notes.push(
+      'Weil Sie im Studio und zu Hause trainieren, trainieren Sie an jedem Tag den ganzen Körper. So ist jeder Tag für sich ausgewogen.' +
+      (fewUpper ? ` ${equipment.length ? 'Mit Ihrer Ausstattung' : 'Ohne Geräte'} gibt es zu Hause für den Oberkörper nur wenige Übungen.` : '')
     );
   }
   if (Number(input && input.days) > 5) notes.push('Mehr als 5 Trainingstage bringen kaum zusätzlichen Nutzen; der Plan nutzt 5 Tage.');
@@ -1175,7 +1237,8 @@ export function generatePlans(input, catalog) {
     days,
     minutes,
     location,
-    equipment: home ? equipment : [],
+    ...(mixed ? { homeDays } : {}),
+    equipment: home || mixed ? equipment : [],
     missing,
     noHome,
     splitName: fullBody ? 'Ganzkörper' : SPLIT_NAMES[days],
@@ -1262,6 +1325,10 @@ export function explainPlan(result) {
   lines.push(...profile);
   if (shorter) lines.push(`Die Einheiten sind bewusst kürzer als ${result.minutes} Minuten, damit sich Ihr Körper an das Training gewöhnt.`);
   if (result.location === 'home') lines.push(equipmentText(result.equipment));
+  if (result.location === 'mixed') {
+    const h = result.homeDays;
+    lines.push(`${days - h}× im Studio, ${h}× zu Hause. An den Tagen zu Hause stehen nur Übungen, die zu Ihrer Ausstattung passen.`, equipmentText(result.equipment));
+  }
   const daysWith = (m) => result.plans.filter((p) => p.items.some((it) => [...EXERCISES[it.id].h, ...EXERCISES[it.id].n].includes(m))).length;
   const zero = BIG.filter((m) => !(result.weekly[m] > 0));
   lines.push(
@@ -1287,31 +1354,48 @@ export function explainPlan(result) {
   const fewer = less.filter((m) => result.weekly[m] < limits(m, days, level).base);
   const usual = less.filter((m) => !fewer.includes(m));
   if (usual.length && goals.length) {
-    const reason = result.location === 'studio' ? 'reicht die Zeit' : 'reichen zu Hause Zeit oder Übungen';
+    const reason = result.location === 'studio' ? 'reicht die Zeit' : result.location === 'mixed' ? `reichen bei ${mixText(result)} Zeit oder Übungen` : 'reichen zu Hause Zeit oder Übungen';
     lines.push(`${goalsLess.length ? `${goalText(goalsLess)}: ` : ''}Für diese Muskeln ${reason} nicht für mehr Sätze als üblich: ${joinNames(usual.map(nameOf))}.`);
   }
   if (fewer.length && goals.length) {
-    const reason = result.location === 'studio' ? 'Mit der verfügbaren Zeit' : 'Mit dieser Ausstattung';
+    const reason = result.location === 'studio' ? 'Mit der verfügbaren Zeit' : result.location === 'mixed' ? `Bei ${mixText(result)}` : 'Mit dieser Ausstattung';
     lines.push(`${reason} bekommen diese Muskeln trotz Ziel weniger Sätze als üblich (etwa ${avg(fewer)} pro Woche): ${joinNames(fewer.map(nameOf))}.`);
   }
   const others = Object.keys(result.targets).filter((m) => !result.p1.includes(m) && BIG.includes(m) && result.weekly[m] > 0);
   if (others.length) lines.push(`Die übrigen großen Muskeln trainieren Sie mit etwa ${avg(others)} Sätzen pro Woche weiter, damit Ihr Körper im Gleichgewicht bleibt.`);
   // Zu Hause: was mit der Ausstattung fehlt, und welches Gerät helfen würde
   const eq = (key) => EQUIPMENT.find((e) => e.key === key);
+  // Gemischt: Was fehlt, fehlt nur an den Heim-Tagen. „im Studio“ nur, wenn die Studio-Pläne den Muskel direkt trainieren.
+  const mixedWeek = result.location === 'mixed';
+  const studioItems = mixedWeek ? result.plans.filter((p) => p.place === 'studio').flatMap((p) => p.items) : [];
+  const inStudio = (m) => directSets(studioItems, m) > 0;
   for (const g of result.missing || []) {
     lines.push(
-      `Ohne ${joinNames(g.extra.map((k) => eq(k).name))} fehlt eine Übung für diese Muskeln: ${joinNames(g.muscles.map(nameOf))}. ` +
-      `Mit ${joinNames(g.extra.map((k) => eq(k).dat))} kämen z. B. „${g.examples.join('“ und „')}“ dazu.`
+      `${mixedWeek ? 'An den Tagen zu Hause fehlt ohne' : 'Ohne'} ${joinNames(g.extra.map((k) => eq(k).name))} ${mixedWeek ? '' : 'fehlt '}eine Übung für diese Muskeln: ${joinNames(g.muscles.map(nameOf))}. ` +
+      `Mit ${joinNames(g.extra.map((k) => eq(k).dat))} kämen z. B. „${g.examples.join('“ und „')}“ dazu.` +
+      (mixedWeek && g.muscles.every(inStudio) ? ' An den Tagen im Studio trainieren Sie sie trotzdem.' : '')
     );
   }
-  // Ohne eigene Übung zu Hause: arbeitet der Muskel bei anderen Übungen mit, ist das die ehrliche Antwort.
-  const along = (result.noHome || []).filter((m) => result.weekly[m] > 0);
-  const none = (result.noHome || []).filter((m) => !along.includes(m));
-  if (along.length) lines.push(`Für diese Muskeln gibt es zu Hause keine eigene Übung in der App: ${joinNames(along.map(nameOf))}. Sie arbeiten bei anderen Übungen mit.`);
-  if (none.length) lines.push(`Für diese Muskeln gibt es zu Hause keine Übung in der App: ${joinNames(none.map(nameOf))}. Dafür braucht es das Studio.`);
+  const studioNoHome = (result.noHome || []).filter((m) => mixedWeek && inStudio(m));
+  if (studioNoHome.length) lines.push(`Für diese Muskeln gibt es zu Hause keine Übung in der App: ${joinNames(studioNoHome.map(nameOf))}. Sie trainieren sie im Studio.`);
+  {
+    // Ohne eigene Übung zu Hause: arbeitet der Muskel bei anderen Übungen mit, ist das die ehrliche Antwort.
+    const rest = (result.noHome || []).filter((m) => !studioNoHome.includes(m));
+    const along = rest.filter((m) => result.weekly[m] > 0);
+    const none = rest.filter((m) => !along.includes(m));
+    if (along.length) lines.push(`Für diese Muskeln gibt es zu Hause keine eigene Übung in der App: ${joinNames(along.map(nameOf))}. Sie arbeiten bei anderen Übungen mit.`);
+    if (none.length) lines.push(`Für diese Muskeln gibt es zu Hause keine Übung in der App: ${joinNames(none.map(nameOf))}. Dafür braucht es das Studio.`);
+  }
   // Ehrlich beim Ziel „Bauch und Rumpf“ (Vispute 2011)
   if (result.chosen.includes('core')) lines.push(BELLY_SENTENCE);
   return lines;
+}
+
+// „2× im Studio, 1× zu Hause mit Kurzhanteln“ bzw. „… zu Hause ohne Geräte“ (gemischte Woche).
+function mixText(result) {
+  const h = result.homeDays;
+  const names = normalizeEquipment(result.equipment).map((k) => EQUIPMENT.find((e) => e.key === k).dat);
+  return `${result.days - h}× im Studio, ${h}× zu Hause ${names.length ? `mit ${joinNames(names)}` : 'ohne Geräte'}`;
 }
 
 // Grundsatz nach dem ACSM-Positionspapier 2026 (Currier et al.): gilt für Studio und zu Hause.

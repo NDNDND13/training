@@ -1,4 +1,5 @@
 // Plan-Assistent (#/assistent) und Vorschlag (#/assistent/vorschlag): Ziele, Tage, Dauer und Ort wählen
+// (0.48.0: auch „Beides“ – gemischte Woche mit „Davon zu Hause“)
 // (zu Hause zusätzlich die Ausstattung, einmal eingeben – sie bleibt gemerkt), dann zeigt die App die
 // vollständigen Pläne mit Begründung; „Pläne übernehmen“ legt sie als Studio-Pläne an.
 // 0.45.0: oben „Über Sie“ (Erfahrung, Altersgruppe, Gesundheits-Check) – bleibt nur auf diesem Gerät (ui.wizard.profile).
@@ -124,8 +125,23 @@ export function render(view) {
         : choice('ui.wizardToggleEquipment', `data-item="${e.key}"`, w.equipment.includes(e.key), e.label)
     )
     .join('');
+  // Gemischte Woche (0.48.0): „Davon zu Hause“ mit 1× bis (Tage−1)×, die übrigen Tage sind Studio-Tage.
+  // Bei 2 Tagen gibt es nur 1 + 1: keine Knöpfe, nur die Zeile.
+  const homeDayButtons =
+    w.days >= 3
+      ? `<div class="wizard-row wizard-row--${w.days - 1}" role="group" aria-label="Davon zu Hause">` +
+        Array.from({ length: w.days - 1 }, (_, i) => i + 1)
+          .map((n) => choice('ui.wizardSet', `data-field="homeDays" data-value="${n}"`, w.homeDays === n, `${n}×`))
+          .join('') +
+        '</div>'
+      : '';
+  const homeDays =
+    w.location === 'mixed'
+      ? `<h2 class="section-title">Davon zu Hause:</h2>${homeDayButtons}` +
+        `<p class="wizard-note wizard-note--after">${w.days - w.homeDays}× im Studio, ${w.homeDays}× zu Hause.</p>`
+      : '';
   const homeSetup =
-    w.location === 'home'
+    w.location === 'home' || w.location === 'mixed'
       ? `<h2 class="section-title">Ihre Ausstattung zu Hause</h2>` +
         `<p class="wizard-note">Tippen Sie an, was Sie haben. Übungen mit dem eigenen Körpergewicht und eine Matte gehen immer. Die App merkt sich Ihre Auswahl auf diesem Gerät.</p>` +
         `<div class="wizard-list">${gear}</div>`
@@ -139,7 +155,7 @@ export function render(view) {
     `<h2 class="section-title">Was möchten Sie erreichen? <span class="wizard-hint">(höchstens 2 – ein drittes ersetzt das erste)</span></h2><div class="wizard-list">${goals}</div>` +
     `<h2 class="section-title">Wie oft pro Woche?</h2><div class="wizard-row wizard-row--4">${days}</div>` +
     `<h2 class="section-title">Wie lange pro Training?</h2><div class="wizard-row wizard-row--3">${minutes}</div>${shortTime}` +
-    `<h2 class="section-title">Wo trainieren Sie?</h2><div class="wizard-row wizard-row--2">${places}</div>${homeSetup}` +
+    `<h2 class="section-title">Wo trainieren Sie?</h2><div class="wizard-row wizard-row--3">${places}</div>${homeDays}${homeSetup}` +
     `<button type="button" class="button-continue wizard-go" data-action="ui.navigate" data-route="${PROPOSAL_ROUTE}">Plan erstellen</button></section>`
   );
 }
@@ -187,11 +203,13 @@ function keptGoals(view, result) {
   });
 }
 
-// Kopfzeile: „Studio“, „Zu Hause: Kurzhanteln, flache Hantelbank“ oder „Zu Hause ohne Geräte“.
+// Kopfzeile: „Studio“, „Zu Hause: Kurzhanteln, flache Hantelbank“ oder „Zu Hause ohne Geräte“;
+// gemischt „2× Studio · 1× zu Hause: Kurzhanteln“ bzw. „2× Studio · 1× zu Hause ohne Geräte“.
 export function setupText(result) {
-  if (result.location !== 'home') return 'Studio';
+  if (result.location !== 'home' && result.location !== 'mixed') return 'Studio';
   const names = result.equipment.map((k) => EQUIPMENT.find((e) => e.key === k)?.name).filter(Boolean);
-  return names.length ? `Zu Hause: ${names.join(', ')}` : 'Zu Hause ohne Geräte';
+  const prefix = result.location === 'mixed' ? `${result.days - result.homeDays}× Studio · ${result.homeDays}× zu Hause` : 'Zu Hause';
+  return names.length ? `${prefix}: ${names.join(', ')}` : `${prefix} ohne Geräte`;
 }
 
 export function renderProposal(view) {
