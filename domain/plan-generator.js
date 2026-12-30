@@ -77,18 +77,23 @@ export function resolveLocation(location, equipment) {
   return { location: location === 'home' || location === 'mixed' ? location : 'studio', equipment: normalizeEquipment(equipment) };
 }
 
-// Geräte samt allem, was sie mit abdecken (verstellbare Bank = auch flache Bank).
-export function effectiveEquipment(equipment) {
+// Matte (0.49.0): kein Gerät der Liste, sondern standardmäßig vorhanden; nur `noMat` (im Assistenten abgewählt)
+// nimmt die Übungen am Boden heraus. So bleiben alle Eingaben ohne noMat unverändert.
+export const MAT_ITEM = Object.freeze({ key: 'matte', label: 'Matte (für Übungen am Boden)', name: 'Matte', dat: 'einer Matte', implies: [] });
+
+// Geräte samt allem, was sie mit abdecken (verstellbare Bank = auch flache Bank); die Matte, außer bei noMat.
+export function effectiveEquipment(equipment, noMat = false) {
   const set = new Set(equipment);
+  if (!noMat) set.add('matte');
   for (const e of EQUIPMENT) if (set.has(e.key)) for (const k of e.implies) set.add(k);
   return set;
 }
 
 // Passt die Übung zur Ausstattung? Studio-Geräte ('studio') nie zu Hause.
-export function fitsEquipment(id, equipment) {
+export function fitsEquipment(id, equipment, noMat = false) {
   const ex = EXERCISES[id];
   if (!ex) return false;
-  return fitsHave(ex, effectiveEquipment(equipment));
+  return fitsHave(ex, effectiveEquipment(equipment, noMat));
 }
 const fitsHave = (ex, have) => ex.needs.every((k) => have.has(k));
 
@@ -227,6 +232,8 @@ export function limits(m, days, level = DEFAULT_LEVEL) {
 // homeOnly (H, 0.41.0): Heim-Übungen ohne Bank, mit Klimmzugstange, Band oder Kettlebell. Das Studio schlägt
 // sie nicht vor – dort gibt es Maschinen und Kabel –, damit Studio-Pläne gleich bleiben.
 const BW = Object.freeze([]);
+// 0.49.0: Übungen am Boden (liegend, kniend, im Stütz auf den Unterarmen) brauchen zu Hause eine Matte.
+const MAT = Object.freeze(['matte']);
 const STUDIO = Object.freeze(['studio']);
 const X = (t, h, n, target, needs, mode = 'reps') => Object.freeze({ t, h, n, target, needs: Object.freeze([...needs]), mode });
 const H = (t, h, n, target, needs) => Object.freeze({ ...X(t, h, n, target, needs), homeOnly: true });
@@ -271,22 +278,22 @@ export const EXERCISES = Object.freeze({
   S72: X('I', ['hams'], [], 12, STUDIO),
   S73: X('I', ['hams'], [], 12, STUDIO),
   S76: X('I', ['gluteus'], [], 12, STUDIO),
-  hueftheben: X('I', ['gluteus'], ['hams'], 15, BW),
+  hueftheben: X('I', ['gluteus'], ['hams'], 15, MAT),
   S75: X('I', [], ['gluteus'], 12, STUDIO),
   S52: X('K', ['unt_ruecken'], [], 12, STUDIO),
   hyper: X('K', ['unt_ruecken'], ['gluteus', 'hams'], 12, STUDIO),
-  'bird-dog': X('K', ['unt_ruecken'], ['rumpf'], 10, BW),
-  superman: X('K', ['unt_ruecken'], [], 12, BW),
+  'bird-dog': X('K', ['unt_ruecken'], ['rumpf'], 10, MAT),
+  superman: X('K', ['unt_ruecken'], [], 12, MAT),
   S51: X('K', ['bauch'], [], 12, STUDIO),
   S50: X('K', ['bauch'], [], 12, STUDIO),
   'beinheben-hang': X('K', ['bauch'], [], 10, STUDIO),
-  'reverse-crunch': X('K', ['bauch'], [], 30, BW, 'secs'),
-  crunch: X('K', ['bauch'], [], 30, BW, 'secs'),
-  plank: X('K', ['rumpf'], [], 45, BW, 'secs'),
-  seitstuetz: X('K', ['rumpf'], [], 30, BW, 'secs'),
-  'hollow-hold': X('K', ['rumpf'], [], 30, BW, 'secs'),
+  'reverse-crunch': X('K', ['bauch'], [], 30, MAT, 'secs'),
+  crunch: X('K', ['bauch'], [], 30, MAT, 'secs'),
+  plank: X('K', ['rumpf'], [], 45, MAT, 'secs'),
+  seitstuetz: X('K', ['rumpf'], [], 30, MAT, 'secs'),
+  'hollow-hold': X('K', ['rumpf'], [], 30, MAT, 'secs'),
   S55: X('K', ['rumpf'], [], 12, STUDIO),
-  'dead-bug': X('K', ['rumpf'], [], 10, BW),
+  'dead-bug': X('K', ['rumpf'], [], 10, MAT),
   S57: X('I', ['waden'], [], 15, STUDIO),
   S74: X('I', [], [], 12, STUDIO),
   // Heim-Übungen (0.41.0)
@@ -441,9 +448,9 @@ function inCatalogFor(catalog) {
 
 // Erlaubte Übungen: im Katalog vorhanden; im Studio ohne Heim-Übungen (homeOnly);
 // zu Hause nur, was die Ausstattung hergibt (needs ⊆ Ausstattung).
-function allowedFor(location, equipment, catalog) {
+function allowedFor(location, equipment, catalog, noMat = false) {
   const inCatalog = inCatalogFor(catalog);
-  const have = effectiveEquipment(equipment); // einmal berechnen, nicht je Übung
+  const have = effectiveEquipment(equipment, noMat); // einmal berechnen, nicht je Übung
   return (id) => {
     if (!inCatalog(id)) return false;
     return location === 'studio' ? !EXERCISES[id].homeOnly : fitsHave(EXERCISES[id], have);
@@ -590,9 +597,11 @@ export function generatePlans(input, catalog) {
   // Einsteiger bekommen höchstens 80 % davon und immer weniger (Recherche PR-P1-1: etwa ein Viertel weniger).
   const reference = level === DEFAULT_LEVEL ? null : countSets(generatePlans({ ...(input || {}), profile: null }, catalog).plans);
   const beginnerCap = beginner ? Math.min(reference - 1, Math.floor(BEGINNER_SHARE * reference)) : Infinity;
-  const baseAllowed = mixed ? null : allowedFor(location, equipment, catalog);
+  // Ohne Matte (0.49.0, nur zu Hause wirksam): keine Übungen am Boden an den Heim-Tagen.
+  const noMat = (home || mixed) && input && input.noMat === true;
+  const baseAllowed = mixed ? null : allowedFor(location, equipment, catalog, noMat);
   const allowedStudio = mixed ? allowedFor('studio', equipment, catalog) : null;
-  const allowedHome = mixed ? allowedFor('home', equipment, catalog) : null;
+  const allowedHome = mixed ? allowedFor('home', equipment, catalog, noMat) : null;
   const directKey = (id, k) => EXERCISES[id].h.some((m) => volumeKey(m) === k);
   // Erlaubte Übungen; für Einsteiger ohne anspruchsvolle Übungen, die eine einfachere ersetzen kann (keep: doch erlaubt).
   let allowed;
@@ -1181,9 +1190,9 @@ export function generatePlans(input, catalog) {
   const hasHomeExercise = (m) => Object.keys(EXERCISES).some((id) => allowedH(id) && directKey(id, m));
   const lackingHome = mixed ? Object.keys(targets).filter((m) => (lim(m).min > 0 || p1.has(m)) && !hasHomeExercise(m)) : [];
   const { missing, noHome } = home
-    ? missingEquipment(lacking, equipment, catalog, nameOfEx)
+    ? missingEquipment(lacking, equipment, catalog, nameOfEx, noMat)
     : mixed
-    ? missingEquipment(lackingHome, equipment, catalog, nameOfEx)
+    ? missingEquipment(lackingHome, equipment, catalog, nameOfEx, noMat)
     : { missing: [], noHome: [] };
   if (plans.some((p) => mins(p.items) > budget)) {
     notes.push(`Eine Einheit dauert etwas länger als ${minutes} Minuten. Lassen Sie bei Zeitmangel die letzte Übung weg.`);
@@ -1239,6 +1248,7 @@ export function generatePlans(input, catalog) {
     location,
     ...(mixed ? { homeDays } : {}),
     equipment: home || mixed ? equipment : [],
+    ...(noMat ? { noMat: true } : {}),
     missing,
     noHome,
     splitName: fullBody ? 'Ganzkörper' : SPLIT_NAMES[days],
@@ -1274,9 +1284,9 @@ const EASIER_VARIANTS = Object.freeze([
 // Zu Hause: Für Muskeln ohne eigene Übung (muscles) das kleinste zusätzliche Gerät, mit dem es eine gäbe
 // (bei Gleichstand die bevorzugte Übung aus CANDIDATES). Gleiche Geräte werden zusammengefasst.
 // Ergebnis: missing = [{ extra: [Gerät…], muscles: [m…], examples: [Name…] }], noHome = Muskeln ohne Übung zu Hause.
-function missingEquipment(muscles, equipment, catalog, nameOfEx) {
+function missingEquipment(muscles, equipment, catalog, nameOfEx, noMat = false) {
   const inCatalog = inCatalogFor(catalog);
-  const have = effectiveEquipment(equipment);
+  const have = effectiveEquipment(equipment, noMat);
   const missing = [];
   const noHome = [];
   for (const m of muscles) {
@@ -1285,7 +1295,8 @@ function missingEquipment(muscles, equipment, catalog, nameOfEx) {
     const options = Object.keys(EXERCISES)
       .filter((id) => inCatalog(id) && !EXERCISES[id].needs.includes('studio') && EXERCISES[id].h.some((h) => volumeKey(h) === m))
       .map((id) => ({ id, extra: EXERCISES[id].needs.filter((k) => !have.has(k)) }))
-      .sort((a, b) => a.extra.length - b.extra.length || rankIn(order, a.id) - rankIn(order, b.id));
+      // Ohne Matte (0.49.0): Fehlt nur die Matte, ist das der einfachste Vorschlag (mit Matte kommt sie nie vor).
+      .sort((a, b) => a.extra.length - b.extra.length || onlyMat(b) - onlyMat(a) || rankIn(order, a.id) - rankIn(order, b.id));
     if (!options.length) {
       noHome.push(m);
       continue;
@@ -1300,6 +1311,7 @@ function missingEquipment(muscles, equipment, catalog, nameOfEx) {
   }
   return { missing, noHome };
 }
+const onlyMat = (o) => (o.extra.length === 1 && o.extra[0] === 'matte' ? 1 : 0);
 const rankIn = (order, id) => (order.includes(id) ? order.indexOf(id) : order.length);
 
 // „a, b und c“
@@ -1324,10 +1336,10 @@ export function explainPlan(result) {
   const profile = profileLines(result);
   lines.push(...profile);
   if (shorter) lines.push(`Die Einheiten sind bewusst kürzer als ${result.minutes} Minuten, damit sich Ihr Körper an das Training gewöhnt.`);
-  if (result.location === 'home') lines.push(equipmentText(result.equipment));
+  if (result.location === 'home') lines.push(equipmentText(result.equipment, result.noMat));
   if (result.location === 'mixed') {
     const h = result.homeDays;
-    lines.push(`${days - h}× im Studio, ${h}× zu Hause. An den Tagen zu Hause stehen nur Übungen, die zu Ihrer Ausstattung passen.`, equipmentText(result.equipment));
+    lines.push(`${days - h}× im Studio, ${h}× zu Hause. An den Tagen zu Hause stehen nur Übungen, die zu Ihrer Ausstattung passen.`, equipmentText(result.equipment, result.noMat));
   }
   const daysWith = (m) => result.plans.filter((p) => p.items.some((it) => [...EXERCISES[it.id].h, ...EXERCISES[it.id].n].includes(m))).length;
   const zero = BIG.filter((m) => !(result.weekly[m] > 0));
@@ -1364,7 +1376,7 @@ export function explainPlan(result) {
   const others = Object.keys(result.targets).filter((m) => !result.p1.includes(m) && BIG.includes(m) && result.weekly[m] > 0);
   if (others.length) lines.push(`Die übrigen großen Muskeln trainieren Sie mit etwa ${avg(others)} Sätzen pro Woche weiter, damit Ihr Körper im Gleichgewicht bleibt.`);
   // Zu Hause: was mit der Ausstattung fehlt, und welches Gerät helfen würde
-  const eq = (key) => EQUIPMENT.find((e) => e.key === key);
+  const eq = (key) => (key === MAT_ITEM.key ? MAT_ITEM : EQUIPMENT.find((e) => e.key === key));
   // Gemischt: Was fehlt, fehlt nur an den Heim-Tagen. „im Studio“ nur, wenn die Studio-Pläne den Muskel direkt trainieren.
   const mixedWeek = result.location === 'mixed';
   const studioItems = mixedWeek ? result.plans.filter((p) => p.place === 'studio').flatMap((p) => p.items) : [];
@@ -1440,10 +1452,12 @@ export function profileLines(result) {
 }
 
 // „Für Ihre Ausstattung: Kurzhanteln, flache Hantelbank.“ bzw. ohne Geräte nur Körpergewicht.
-export function equipmentText(equipment) {
+export function equipmentText(equipment, noMat = false) {
   const names = normalizeEquipment(equipment).map((k) => EQUIPMENT.find((e) => e.key === k).name);
-  if (!names.length) return 'Zu Hause ohne Geräte: Sie trainieren mit dem eigenen Körpergewicht.';
-  return `Für Ihre Ausstattung: ${names.join(', ')}. Dazu kommen Übungen mit dem eigenen Körpergewicht.`;
+  // Ohne Matte (0.49.0): Körpergewicht nur im Stand bzw. Liegestütz, keine Übungen am Boden.
+  const mat = noMat ? ' Ohne Matte fallen die Übungen am Boden weg.' : '';
+  if (!names.length) return `Zu Hause ohne Geräte: Sie trainieren mit dem eigenen Körpergewicht.${mat}`;
+  return `Für Ihre Ausstattung: ${names.join(', ')}. Dazu kommen Übungen mit dem eigenen Körpergewicht.${mat}`;
 }
 
 // „Bitte beachten“ (Recherche P1-1, Stand der Evidenz 2026). 0.45.1: Aufwärmen wie im Zeitmodell (4 Minuten),

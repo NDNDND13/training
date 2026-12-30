@@ -1,7 +1,7 @@
 // Service Worker (AD-9): klassisches Skript, cache-first, ein Cache je Version.
 // VERSION muss gleich APP_VERSION in version.js sein; ASSETS listet alle ausgelieferten Dateien.
 
-const VERSION = '0.48.0';
+const VERSION = '0.49.0';
 const CACHE = 'ta-' + VERSION;
 const ASSETS = [
   './',

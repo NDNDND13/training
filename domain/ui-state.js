@@ -386,6 +386,8 @@ export function sanitizeWizard(raw) {
   const out = { goals, days, minutes, location, equipment };
   // Gemischte Woche (0.48.0): Heim-Tage nur bei 'mixed', 1 bis Tage−1 (Standard 1).
   if (location === 'mixed') out.homeDays = clampHomeDays(w.homeDays ?? 1, days);
+  // Matte (0.49.0): standardmäßig vorhanden; nur abgewählt gespeichert (alte Eingaben bleiben, wie sie waren).
+  if (w.noMat === true) out.noMat = true;
   // Profil (0.45.0) nur, wenn etwas gewählt ist – alte Eingaben ohne Profil bleiben, wie sie waren.
   const profile = sanitizeProfile(w.profile);
   if (profile) out.profile = profile;
@@ -577,6 +579,12 @@ export const uiActions = Object.freeze({
     return { ...ui, wizard: { ...w, goals } };
   },
   // Plan-Assistent: ein Gerät der Ausstattung zu Hause an/aus.
+  // Plan-Assistent: Matte an- bzw. abwählen (0.49.0).
+  'ui.wizardToggleMat'(ui) {
+    const w = sanitizeWizard(ui.wizard);
+    const { noMat, ...rest } = w;
+    return { ...ui, wizard: sanitizeWizard(noMat ? rest : { ...rest, noMat: true }) };
+  },
   'ui.wizardToggleEquipment'(ui, args = {}) {
     const w = sanitizeWizard(ui.wizard);
     const item = String(args.item ?? '');

@@ -7,7 +7,7 @@
 
 import {
   GOALS, DAYS, MINUTES, LOCATIONS, EQUIPMENT, MUSCLES, LEVELS, AGE_GROUPS, HEALTH_QUESTIONS, SUPERVISION_QUESTION, healthResult,
-  generatePlans, explainPlan, availableEquipment, effectiveEquipment, safetyNotes, RESERVE_HINT, PAUSE_HINT,
+  generatePlans, explainPlan, availableEquipment, effectiveEquipment, MAT_ITEM, safetyNotes, RESERVE_HINT, PAUSE_HINT,
 } from '../../domain/plan-generator.js';
 import { findExercise, exerciseSettings, isPerSide } from '../../domain/exercises.js';
 import { PLANS_ROUTE, WIZARD_ROUTE, PROPOSAL_ROUTE, sanitizeWizard, wizardForPlan, healthCheckValid } from '../../domain/ui-state.js';
@@ -125,6 +125,8 @@ export function render(view) {
         : choice('ui.wizardToggleEquipment', `data-item="${e.key}"`, w.equipment.includes(e.key), e.label)
     )
     .join('');
+  // Matte (0.49.0) zuerst: standardmäßig gewählt; abgewählt fallen die Übungen am Boden weg.
+  const mat = choice('ui.wizardToggleMat', 'data-item="matte"', !w.noMat, MAT_ITEM.label);
   // Gemischte Woche (0.48.0): „Davon zu Hause“ mit 1× bis (Tage−1)×, die übrigen Tage sind Studio-Tage.
   // Bei 2 Tagen gibt es nur 1 + 1: keine Knöpfe, nur die Zeile.
   const homeDayButtons =
@@ -143,8 +145,8 @@ export function render(view) {
   const homeSetup =
     w.location === 'home' || w.location === 'mixed'
       ? `<h2 class="section-title">Ihre Ausstattung zu Hause</h2>` +
-        `<p class="wizard-note">Tippen Sie an, was Sie haben. Übungen mit dem eigenen Körpergewicht und eine Matte gehen immer. Die App merkt sich Ihre Auswahl auf diesem Gerät.</p>` +
-        `<div class="wizard-list">${gear}</div>`
+        `<p class="wizard-note">Tippen Sie an, was Sie haben. Übungen mit dem eigenen Körpergewicht im Stand gehen immer, für Übungen am Boden braucht es eine Matte. Die App merkt sich Ihre Auswahl auf diesem Gerät.</p>` +
+        `<div class="wizard-list">${mat}${gear}</div>`
       : '';
   const shortTime = w.days === 2 && w.minutes === 45 ? '<p class="sheet__hint">Bei 2 × 45 Minuten reicht die Zeit nicht für alle Muskeln. Empfohlen: 60 Minuten oder 3 Tage.</p>' : '';
   return (
@@ -209,7 +211,9 @@ export function setupText(result) {
   if (result.location !== 'home' && result.location !== 'mixed') return 'Studio';
   const names = result.equipment.map((k) => EQUIPMENT.find((e) => e.key === k)?.name).filter(Boolean);
   const prefix = result.location === 'mixed' ? `${result.days - result.homeDays}× Studio · ${result.homeDays}× zu Hause` : 'Zu Hause';
-  return names.length ? `${prefix}: ${names.join(', ')}` : `${prefix} ohne Geräte`;
+  // Ohne Matte (0.49.0) wird das dazugesagt; die gewählte Matte ist der Normalfall.
+  if (!names.length) return `${prefix} ohne Geräte${result.noMat ? ' und ohne Matte' : ''}`;
+  return `${prefix}: ${names.join(', ')}${result.noMat ? ', ohne Matte' : ''}`;
 }
 
 export function renderProposal(view) {
