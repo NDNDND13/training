@@ -1,7 +1,7 @@
 // Service Worker (AD-9): klassisches Skript, cache-first, ein Cache je Version.
 // VERSION muss gleich APP_VERSION in version.js sein; ASSETS listet alle ausgelieferten Dateien.
 
-const VERSION = '0.45.2';
+const VERSION = '0.45.3';
 const CACHE = 'ta-' + VERSION;
 const ASSETS = [
   './',
@@ -98,8 +98,8 @@ self.addEventListener('fetch', (event) => {
     caches.open(CACHE).then((cache) =>
       cache
         .match(request, { ignoreSearch: true })
-        .then((hit) => hit || (request.mode === 'navigate' ? cache.match('./') : undefined))
-        .then((hit) => hit || fetch(request))
+        // Unbekannte Seite (z. B. eine neue Testseite): erst aus dem Netz holen; nur ohne Netz die App-Startseite zeigen.
+        .then((hit) => hit || fetch(request).catch((err) => (request.mode === 'navigate' ? cache.match('./') : Promise.reject(err))))
     )
   );
 });
