@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Fünf-Minuten-Test: Die Musik holt Luft</title>
+<style>
+  /* Eigenständige Testseite (nicht in der App verlinkt). Regeln wie in der App:
+     nur Schwarz, Weiß, Grau und #FFD60A, mindestens 20 px, keine Emojis. */
+  :root { color-scheme: dark; --bg: #000; --card: #1C1C1E; --ctrl: #2C2C2E; --ink: #FFF; --ink2: #D1D1D6;
+          --line: #8E8E93; --accent: #FFD60A; --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 21px/1.45 var(--font);
+         padding: calc(env(safe-area-inset-top) + 16px) 18px calc(env(safe-area-inset-bottom) + 40px); }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 32px; line-height: 1.15; margin: 8px 0 12px; }
+  h2 { font-size: 25px; margin: 0 0 6px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--ink2); }
+  .card { background: var(--card); border-radius: 16px; padding: 18px; margin: 18px 0; }
+  .card.on { outline: 3px solid var(--accent); }
+  ol { padding-left: 1.3em; margin: 0 0 8px; } li { margin-bottom: 8px; }
+  button { font: 600 21px/1.2 var(--font); color: var(--ink); background: var(--ctrl); border: 0; border-radius: 12px;
+           min-height: 56px; padding: 12px 16px; width: 100%; margin-top: 10px; cursor: pointer; }
+  button:active { background: #3A3A3C; }
+  button.go { background: var(--accent); color: #000; }
+  button.pick { text-align: left; }
+  button.pick[aria-pressed="true"] { outline: 3px solid var(--ink); }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  .meta { font-size: 20px; color: var(--ink2); margin-top: 8px; }
+  pre { white-space: pre-wrap; font: 20px/1.4 var(--font); background: #111113; border-radius: 12px; padding: 14px; margin: 10px 0 0; }
+  /* Vorhang für die Probe-Pause: fast alles schwarz (OLED spart dann Strom) */
+  #vorhang { position: fixed; inset: 0; background: #000; display: none; flex-direction: column;
+             align-items: center; justify-content: center; text-align: center; padding: 24px; z-index: 9; }
+  #vorhang.auf { display: flex; }
+  #vorhang .zeit { font-size: 64px; font-weight: 700; color: #3A3A3C; font-variant-numeric: tabular-nums; }
+  #vorhang .hinweis { color: #636366; font-size: 21px; max-width: 18em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Fünf-Minuten-Test: Die Musik holt Luft</h1>
+  <p class="muted">Diese Seite prüft nur, ob das iPhone Ihre Musik für etwa zwei Sekunden leiser machen kann, ohne einen Ton zu spielen. An der App ändert sie nichts.</p>
+
+  <div class="card">
+    <h2>Vorbereitung</h2>
+    <ol>
+      <li>AirPods einsetzen und Musik starten, zum Beispiel in Apple Music oder Spotify.</li>
+      <li>Der Lautlos-Schalter ist aus (Aktionstaste nicht auf „Stumm“).</li>
+      <li>Unten auf „Test vorbereiten“ tippen.</li>
+    </ol>
+    <button class="go" id="prep">Test vorbereiten</button>
+    <p class="meta" id="env"></p>
+  </div>
+
+  <div id="varianten"></div>
+
+  <div class="card">
+    <h2>Probe wie im Studio</h2>
+    <p>Wählen Sie oben die Variante, die am besten war (gelber Rahmen). Dann tippen Sie hier. Der Bildschirm wird fast schwarz, nach 20 Sekunden holt die Musik Luft. Schließen Sie die Augen und warten Sie.</p>
+    <button class="go" id="probe">Probe starten: 20 Sekunden</button>
+    <p class="meta">Danach einmal wiederholen und dabei das iPhone mit der Seitentaste sperren. So sehen wir, ob es auch bei dunklem Bildschirm geht.</p>
+    <div class="row">
+      <button class="pick" data-probe="ok">Ich habe es gemerkt</button>
+      <button class="pick" data-probe="nein">Nichts gemerkt</button>
+    </div>
+    <div class="row">
+      <button class="pick" data-probe="gesperrt-ok">Gesperrt: gemerkt</button>
+      <button class="pick" data-probe="gesperrt-nein">Gesperrt: nichts</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Ergebnis</h2>
+    <p>Wenn Sie fertig sind: kopieren und mir im Chat schicken.</p>
+    <pre id="ergebnis"></pre>
+    <button class="go" id="kopieren">Ergebnis kopieren</button>
+    <p class="meta" id="kopiert"></p>
+    <button id="neu">Alles zurücksetzen</button>
+  </div>
+</main>
+
+<div id="vorhang" role="dialog" aria-label="Probe-Pause">
+  <div class="zeit" id="vzeit">20</div>
+  <p class="hinweis" id="vtext">Augen zu. Warten Sie auf die Stille in der Musik.</p>
+</div>
+
+<script>
+{
+  const DAUER = 2.0; // Sekunden, auf Niks Wunsch (30.12.2026) statt 1 s
+  const KEY = 'audiotest-ergebnis-v1';
+  const $ = (id) => document.getElementById(id);
+  const synth = window.speechSynthesis;
+  const session = navigator.audioSession; // Safari ab iOS 17
+  let bereit = false, gewaehlt = null, deutsch = null, audio = null, audioLeise = null, lock = null;
+
+  const VARIANTEN = [
+    { id: 'stumm', name: 'Stumme Ansage', text: 'Ansage mit Lautstärke 0', art: 'sprache', vol: 0 },
+    { id: 'fast', name: 'Fast stumme Ansage', text: 'Ansage mit Lautstärke 0,05', art: 'sprache', vol: 0.05 },
+    { id: 'wort', name: 'Leises Wort „weiter“', text: 'Ein leises gesprochenes Wort. Ersatz, falls die stillen Varianten nicht gehen.', art: 'wort', vol: 0.35 },
+    { id: 'datei', name: 'Stille Datei', text: 'Zwei Sekunden Stille, das iPhone soll andere Musik dabei leiser stellen', art: 'datei' },
+    { id: 'rauschen', name: 'Fast stille Datei', text: 'Wie eben, aber mit kaum hörbarem Rauschen, falls das iPhone reine Stille überspringt', art: 'rauschen' },
+  ];
+  const ANTWORTEN = [['leiser', 'Musik wurde leiser'], ['nichts', 'Nichts gemerkt'], ['ton', 'Ich habe etwas gehört'], ['stopp', 'Musik blieb stehen']];
+
+  let daten = {};
+  try { daten = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { daten = {}; }
+  const speichern = () => { try { localStorage.setItem(KEY, JSON.stringify(daten)); } catch {} zeigeErgebnis(); };
+
+  // Varianten-Karten
+  $('varianten').innerHTML = VARIANTEN.map((v, i) => `
+    <div class="card" id="k-${v.id}">
+      <h2>${i + 1}. ${v.name}</h2>
+      <p class="muted">${v.text}</p>
+      <button class="go" data-spiel="${v.id}">Abspielen</button>
+      <div class="row">${ANTWORTEN.map(([a, t]) => `<button class="pick" data-v="${v.id}" data-a="${a}">${t}</button>`).join('')}</div>
+      <button class="pick" data-wahl="${v.id}">Diese für die Probe wählen</button>
+      <p class="meta" id="m-${v.id}"></p>
+    </div>`).join('');
+
+  // Umgebung
+  const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const env = { geraet: /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad|Macintosh/.test(navigator.userAgent) ? 'iPad/Mac' : 'anderes',
+                ios: (navigator.userAgent.match(/OS (\d+)_/) || [])[1] || '?', modus: standalone ? 'Home-Bildschirm' : 'Browser',
+                sprache: !!synth, audioSession: !!session, wachhalten: !!(navigator.wakeLock) };
+  $('env').textContent = `${env.geraet}, iOS ${env.ios}, ${env.modus}. Sprachausgabe: ${env.sprache ? 'ja' : 'nein'}, Musik-Absenkung (audioSession): ${env.audioSession ? 'ja' : 'nein'}.`;
+
+  // WAV-Datei im Speicher: 2 s Stille oder kaum hörbares Rauschen (−66 dB)
+  function wav(rauschen) {
+    const rate = 22050, n = Math.round(rate * DAUER), buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+    const s = (o, t) => [...t].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+    s(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); s(8, 'WAVE'); s(12, 'fmt '); d.setUint32(16, 16, true);
+    d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true);
+    d.setUint16(32, 2, true); d.setUint16(34, 16, true); s(36, 'data'); d.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) d.setInt16(44 + i * 2, rauschen ? Math.round((Math.random() * 2 - 1) * 16) : 0, true);
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  function setzeSession(typ) { try { if (session) session.type = typ; } catch {} }
+
+  function waehleStimme() {
+    const v = synth ? synth.getVoices() : [];
+    deutsch = v.find((x) => /^de/i.test(x.lang) && /Anna/i.test(x.name)) || v.find((x) => /^de/i.test(x.lang)) || null;
+  }
+
+  // Vorbereiten: im Tipp freischalten, ohne die Musik zu stoppen
+  $('prep').addEventListener('click', async () => {
+    setzeSession('ambient'); // „ambient“ mischt sich ein und stoppt fremde Musik nicht
+    if (synth) { waehleStimme(); const u = new SpeechSynthesisUtterance(' '); u.volume = 0; synth.speak(u); }
+    audio = new Audio(wav(false)); audioLeise = new Audio(wav(true));
+    for (const a of [audio, audioLeise]) { a.preload = 'auto'; try { a.muted = true; await a.play(); a.pause(); a.currentTime = 0; a.muted = false; } catch {} }
+    bereit = true;
+    $('prep').textContent = 'Bereit. Jetzt die Varianten der Reihe nach abspielen.';
+  });
+  if (synth) synth.addEventListener?.('voiceschanged', waehleStimme);
+
+  // Eine Variante abspielen, Dauer messen
+  function spiele(id) {
+    const v = VARIANTEN.find((x) => x.id === id);
+    if (!bereit) { $('m-' + id).textContent = 'Bitte zuerst oben auf „Test vorbereiten“ tippen.'; return; }
+    const start = performance.now();
+    const fertig = () => { const s = ((performance.now() - start) / 1000).toFixed(1).replace('.', ','); (daten[id] ||= {}).dauer = s; $('m-' + id).textContent = `Gespielt: ${s} Sekunden.`; speichern(); };
+    if (v.art === 'sprache' || v.art === 'wort') {
+      if (!synth) { $('m-' + id).textContent = 'Keine Sprachausgabe auf diesem Gerät.'; return; }
+      synth.cancel();
+      // ungefähr 2 Sekunden Sprechzeit
+      const u = new SpeechSynthesisUtterance(v.art === 'wort' ? 'weiter' : 'eins, zwei, drei, vier, fünf');
+      u.lang = 'de-DE'; if (deutsch) u.voice = deutsch;
+      u.volume = v.vol; u.rate = v.art === 'wort' ? 0.5 : 1;
+      u.onend = fertig; u.onerror = fertig;
+      window._halte = u; // Safari gibt Äußerungen sonst zu früh frei
+      synth.speak(u);
+    } else {
+      const a = v.art === 'rauschen' ? audioLeise : audio;
+      setzeSession('transient'); // „transient“: fremde Musik wird für die Dauer leiser gestellt
+      a.currentTime = 0;
+      a.onended = () => { setzeSession('ambient'); fertig(); };
+      a.play().catch((e) => { setzeSession('ambient'); $('m-' + id).textContent = 'Abspielen ging nicht: ' + e.name; });
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.spiel) spiele(b.dataset.spiel);
+    if (b.dataset.a) { (daten[b.dataset.v] ||= {}).antwort = b.dataset.a; speichern(); markiere(); }
+    if (b.dataset.wahl) { gewaehlt = b.dataset.wahl; daten._wahl = gewaehlt; speichern(); markiere(); }
+    if (b.dataset.probe) { (daten._probe ||= {})[b.dataset.probe.startsWith('gesperrt') ? 'gesperrt' : 'offen'] = b.dataset.probe; speichern(); markiere(); }
+  });
+
+  function markiere() {
+    gewaehlt = daten._wahl || gewaehlt;
+    for (const v of VARIANTEN) {
+      $('k-' + v.id).classList.toggle('on', gewaehlt === v.id);
+      for (const b of document.querySelectorAll(`[data-v="${v.id}"]`)) b.setAttribute('aria-pressed', String(daten[v.id]?.antwort === b.dataset.a));
+      const w = document.querySelector(`[data-wahl="${v.id}"]`); w.setAttribute('aria-pressed', String(gewaehlt === v.id));
+      w.textContent = gewaehlt === v.id ? 'Für die Probe gewählt' : 'Diese für die Probe wählen';
+      if (daten[v.id]?.dauer && !$('m-' + v.id).textContent) $('m-' + v.id).textContent = `Gespielt: ${daten[v.id].dauer} Sekunden.`;
+    }
+    for (const b of document.querySelectorAll('[data-probe]')) b.setAttribute('aria-pressed', String(Object.values(daten._probe || {}).includes(b.dataset.probe)));
+  }
+
+  // Probe: 20 s fast schwarzer Bildschirm, dann die gewählte Variante
+  $('probe').addEventListener('click', async () => {
+    if (!bereit) { $('probe').textContent = 'Bitte zuerst oben „Test vorbereiten“'; return; }
+    const id = gewaehlt || 'stumm';
+    try { lock = await navigator.wakeLock?.request('screen'); } catch { lock = null; }
+    const ende = Date.now() + 20000;
+    $('vorhang').classList.add('auf'); $('vtext').textContent = 'Augen zu. Warten Sie auf die Stille in der Musik.';
+    const t = setInterval(() => {
+      const rest = Math.ceil((ende - Date.now()) / 1000);
+      $('vzeit').textContent = rest > 0 ? rest : '';
+      if (rest <= 0) {
+        clearInterval(t); spiele(id);
+        $('vtext').textContent = 'Das war es. Antippen zum Schließen.';
+      }
+    }, 250);
+    $('vorhang').onclick = () => { if (Date.now() >= ende) { $('vorhang').classList.remove('auf'); lock?.release().catch(() => {}); } };
+  });
+
+  function zeigeErgebnis() {
+    const text = (a) => (ANTWORTEN.find(([k]) => k === a) || [, 'noch nicht beantwortet'])[1];
+    const z = [`Fünf-Minuten-Test, ${new Date().toLocaleDateString('de-DE')}`, `${env.geraet}, iOS ${env.ios}, ${env.modus}, audioSession: ${env.audioSession ? 'ja' : 'nein'}`];
+    VARIANTEN.forEach((v, i) => z.push(`${i + 1}. ${v.name}${daten[v.id]?.dauer ? ` (${daten[v.id].dauer} s)` : ''}: ${text(daten[v.id]?.antwort)}`));
+    const p = daten._probe || {};
+    z.push(`Probe mit: ${(VARIANTEN.find((v) => v.id === daten._wahl) || {}).name || 'noch nicht gewählt'}`);
+    z.push(`Probe offen: ${p.offen === 'ok' ? 'gemerkt' : p.offen === 'nein' ? 'nichts gemerkt' : '–'} · gesperrt: ${p.gesperrt === 'gesperrt-ok' ? 'gemerkt' : p.gesperrt === 'gesperrt-nein' ? 'nichts gemerkt' : '–'}`);
+    $('ergebnis').textContent = z.join('\n');
+  }
+
+  $('kopieren').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('ergebnis').textContent); $('kopiert').textContent = 'Kopiert. Jetzt im Chat einfügen.'; }
+    catch { $('kopiert').textContent = 'Kopieren ging nicht. Bitte den Text oben lang drücken und kopieren.'; }
+  });
+  $('neu').addEventListener('click', () => { daten = {}; gewaehlt = null; speichern(); for (const v of VARIANTEN) $('m-' + v.id).textContent = ''; markiere(); });
+
+  markiere(); zeigeErgebnis();
+}
+</script>
+</body>
+</html>
