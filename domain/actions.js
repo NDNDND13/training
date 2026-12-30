@@ -7,6 +7,7 @@ import { runningTraining, reconcile, setsOf, dropEmptyExtras, isEmptyTraining } 
 import { localDay } from './dates.js';
 import { parseBackup, restoredData } from './backup.js';
 import { corePlanDone, corePlanRestart, corePlanStepBack } from './core-plan.js';
+import { activeRun, candidates, reserveApplies, validReserveCheck, RESERVE_RUNS_MAX } from './reserve.js';
 
 const PLAN_KINDS = Object.freeze(['studio', 'home']);
 
@@ -490,7 +491,52 @@ function adoptPlans(data, args = {}, ctx = {}) {
   return { ...data, plans, exercises, trainings };
 }
 
+// „Vier Wochen Hinhören“ (Spec 7-10): Lauf mit genau zwei wählbaren Übungen starten (kein Lauf aktiv).
+function startReserveRun(data, args = {}, ctx = {}) {
+  if (typeof ctx.now !== 'number') throw new TypeError('startReserveRun: now fehlt');
+  if (!Array.isArray(ctx.catalog)) throw new TypeError('startReserveRun: Katalog fehlt');
+  const ids = Array.isArray(args.exerciseIds) ? args.exerciseIds : [];
+  if (ids.length !== 2 || ids[0] === ids[1]) throw new TypeError('startReserveRun: genau zwei verschiedene Übungen');
+  const allowed = candidates(data, ctx.catalog);
+  if (!ids.every((id) => typeof id === 'string' && allowed.includes(id))) throw new Error('startReserveRun: Übung nicht wählbar');
+  if (activeRun(data, ctx.now)) throw new Error('startReserveRun: es läuft schon eine Messung');
+  const id = args.id ?? (typeof ctx.newId === 'function' ? ctx.newId() : undefined);
+  if (typeof id !== 'string' || !id) throw new TypeError('startReserveRun: id fehlt');
+  const runs = Array.isArray(data.reserveRuns) ? data.reserveRuns : [];
+  if (runs.some((r) => r && r.id === id)) throw new Error(`startReserveRun: id ${id} gibt es schon`);
+  if (runs.length >= RESERVE_RUNS_MAX) throw new Error('startReserveRun: zu viele Messungen');
+  return { ...data, reserveRuns: [...runs, { id, startedAt: ctx.now, exerciseIds: [ids[0], ids[1]] }] };
+}
+
+// „Messung beenden“: der laufende Lauf endet jetzt (vorzeitig).
+function endReserveRun(data, args = {}, ctx = {}) {
+  if (typeof ctx.now !== 'number') throw new TypeError('endReserveRun: now fehlt');
+  const run = activeRun(data, ctx.now);
+  if (!run || run.id !== args.id) throw new Error('endReserveRun: Messung läuft nicht');
+  return { ...data, reserveRuns: data.reserveRuns.map((r) => (r === run ? { ...r, endedAt: Math.max(ctx.now, r.startedAt) } : r)) };
+}
+
+// Abfrage nach dem Messsatz: +0 … +5 am gespeicherten Satz (set.reserveCheck). Nur am Messsatz.
+function recordReserve(data, args = {}, ctx = {}) {
+  if (typeof ctx.now !== 'number') throw new TypeError('recordReserve: now fehlt');
+  if (!validReserveCheck(args.plus)) throw new TypeError('recordReserve: Wert ungültig');
+  const { index, training, setIndex, set } = findSet(data, args, 'recordReserve');
+  const setNo = setsOf(training, set.exerciseId).indexOf(set) + 1;
+  if (!reserveApplies(data, training, set.exerciseId, setNo, ctx.catalog, ctx.now)) throw new Error('recordReserve: kein Messsatz');
+  if (set.reps === null) throw new Error('recordReserve: Satz ohne Wiederholungen');
+  if (set.reserveCheck === args.plus) return data;
+  const sets = [...training.sets];
+  sets[setIndex] = { ...set, reserveCheck: args.plus };
+  const trainings = [...data.trainings];
+  trainings[index] = { ...training, sets };
+  return { ...data, trainings };
+}
+
 export const actions = Object.freeze({
+  // Vier Wochen Hinhören (Spec 7-10)
+  startReserveRun,
+  endReserveRun,
+  recordReserve,
   // 4-Wochen-Core-Plan des Coachs (data.corePlan, Regeln in core-plan.js)
   corePlanDone,
   corePlanRestart,

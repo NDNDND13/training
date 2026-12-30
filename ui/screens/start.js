@@ -1,10 +1,11 @@
 // Bildschirm „Start“: läuft ein Training, oben die Karte „Training läuft“ (Plan-Karten ausgeblendet);
 // sonst Plan-Karten, die per Tipp ein Training starten. Ohne Studio-Plan „Noch kein Plan.“ + „Plan anlegen“.
 
-import { iconDumbbell, iconHouseOutline, iconCheck } from '../icons.js';
+import { iconDumbbell, iconHouseOutline, iconCheck, iconEar } from '../icons.js';
 import { escapeHtml, exerciseCount, formatClock, doneText } from '../format.js';
 import { runningTraining, doneCount, plannedExerciseIds } from '../../domain/training.js';
-import { planRoute, TRAINING_ROUTE } from '../../domain/ui-state.js';
+import { planRoute, TRAINING_ROUTE, RESERVE_ROUTE } from '../../domain/ui-state.js';
+import { startRowState, runStats, runDay, meanText, countText, RESERVE_DAYS, RESERVE_MIN, RESERVE_FEEL } from '../../domain/reserve.js';
 import { planCard } from './plan-card.js';
 import { weekRows, hasHistory } from '../../domain/history.js';
 import { last30 } from '../../domain/strength.js';
@@ -93,6 +94,24 @@ function homeSection(view, now) {
   return `<h2 class="section-title">Zu Hause</h2><div class="card-list">${cards.join('')}</div>`;
 }
 
+// Zeile „Vier Wochen Hinhören“ (Spec 7-10): Angebot, Tag N von 28, Ergebnis bis 14 Tage nach dem Ende,
+// nach einem Jahr wieder ein Angebot; dazwischen keine Zeile. Während eines Trainings keine Zeile
+// (wie die Plan-Karten; ein Lauf zählt ohnehin erst ab dem nächsten Training).
+function reserveRow(view, now) {
+  if (runningTraining(view.data)) return '';
+  const st = startRowState(view.data, now, view.catalog);
+  if (!st) return '';
+  let sub = 'Zwei Geräte, vier Wochen';
+  if (st.kind === 'repeat') sub = 'Ein Jahr her · noch einmal?';
+  if (st.kind === 'active' || st.kind === 'result') {
+    const stats = runStats(view.data, st.run);
+    if (st.kind === 'active') sub = `Tag ${runDay(st.run, now)} von ${RESERVE_DAYS} · ${countText(stats.n)}`;
+    else sub = stats.n >= RESERVE_MIN ? `Geschätzt ${RESERVE_FEEL}, im Mittel ${meanText(stats.mean)}` : `Reicht nicht: ${stats.n} von ${RESERVE_MIN} Sätzen`;
+  }
+  const row = planCard({ icon: iconEar(), name: 'Vier Wochen Hinhören', sub, right: '›', action: { action: 'ui.navigate', route: RESERVE_ROUTE } });
+  return `<div class="card-list card-list--spaced reserve-row">${row}</div>`;
+}
+
 // Reihenfolge (geändert 2026-12-12): erst „Training starten“ bzw. „Training läuft“, dann „Zu Hause“,
 // zuletzt die Leistungskarte – man öffnet die App, um zu trainieren.
 export function render(view) {
@@ -105,5 +124,5 @@ export function render(view) {
   if (training) top = runningCard(training, now);
   else if (studio.length) top = `<h2 class="section-title">Training starten</h2><div class="card-list">${studio.map(card).join('')}</div>`;
   else top = `<p class="placeholder">Noch kein Plan.</p><button type="button" class="button-continue button-block start-create" data-action="ui.openSheet" data-sheet="plan-name" data-plan-kind="studio">Plan anlegen</button>`;
-  return `<section class="screen" aria-labelledby="screen-title"><p class="date-line">${dateLine(now)}</p><h1 class="title" id="screen-title">Start</h1>${top}${homeSection(view, now)}${performanceCard(data, now)}</section>`;
+  return `<section class="screen" aria-labelledby="screen-title"><p class="date-line">${dateLine(now)}</p><h1 class="title" id="screen-title">Start</h1>${top}${homeSection(view, now)}${reserveRow(view, now)}${performanceCard(data, now)}</section>`;
 }

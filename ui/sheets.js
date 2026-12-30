@@ -62,6 +62,28 @@ function renderToast(overlay) {
   );
 }
 
+// Abfrage „Vier Wochen Hinhören“ (Spec 7-10) statt der Bestätigung nach dem Messsatz: wie die Bestätigung,
+// darunter +0 … „+5 und mehr“ in zwei festen Reihen und „Ohne Angabe“. Schließt nicht von selbst; nichts scrollt.
+function renderReserve(overlay) {
+  const ids = `data-training-id="${escapeHtml(overlay.trainingId)}" data-set-id="${escapeHtml(overlay.setId)}"`;
+  const buttons = [0, 1, 2, 3, 4, 5]
+    .map((x) =>
+      x < 5
+        ? `<button type="button" class="reserve__plus" data-action="recordReserve" ${ids} data-plus="${x}" aria-label="noch ${x} geschafft">+${x}</button>`
+        : `<button type="button" class="reserve__plus" data-action="recordReserve" ${ids} data-plus="${x}" aria-label="noch 5 oder mehr geschafft">+5 <span class="reserve__more">und mehr</span></button>`
+    )
+    .join('');
+  return (
+    `<div class="toast reserve" role="dialog" aria-modal="true" aria-labelledby="reserve-title">` +
+    `<span class="toast__check reserve__check">${iconCheck(64)}</span>` +
+    `<p class="toast__title" id="reserve-title">Satz ${overlay.setNo} erledigt</p>` +
+    `<p class="toast__detail">${setDetail(overlay)}</p>${suggestionBox(overlay.suggestion)}` +
+    `<p class="reserve__question">Nach ‚noch zwei‘ noch geschafft:</p>` +
+    `<div class="reserve__grid">${buttons}</div>` +
+    `<button type="button" class="button-cancel reserve__skip" data-action="ui.closeOverlay">Ohne Angabe</button></div>`
+  );
+}
+
 // Blatt „Satz x ändern“ (FR-15): Wertfelder, „Änderung speichern“, „Satz löschen“, „Abbrechen“.
 function renderEditSetSheet(o, view) {
   // Im laufenden Training kennt das Blatt die Übung über die Erfassung.
@@ -148,6 +170,7 @@ function renderSheetOverlay(overlay, view) {
 export function renderOverlay(view) {
   const overlay = view.ui && view.ui.overlay;
   if (overlay && overlay.kind === 'toast') return renderToast(overlay);
+  if (overlay && overlay.kind === 'reserve') return renderReserve(overlay);
   if (overlay && (overlay.kind === 'keypad' || overlay.kind === 'dialog')) {
     const below = overlay.under ? renderSheetOverlay(overlay.under, view) : '';
     if (overlay.kind === 'dialog') return below + renderDialog(overlay, view);

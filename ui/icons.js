@@ -26,3 +26,5 @@ export const iconCoach = (size = 26) => line('<circle cx="12" cy="5" r="2"/><pat
 export const iconSkipBack = (size = 34) => line('<path d="M6 5v14"/><path d="M18 6l-9 6 9 6z"/>', size);
 export const iconSkipForward = (size = 34) => line('<path d="M18 5v14"/><path d="M6 6l9 6-9 6z"/>', size);
 export const iconSpeaker = (size = 24) => line('<path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>', size);
+// „Vier Wochen Hinhören“ (Spec 7-10): Ohr.
+export const iconEar = (size = 30) => line('<path d="M7 9a5 5 0 0 1 10 0c0 3.5-3.5 4.5-3.5 8a2.5 2.5 0 0 1-5 0"/><path d="M10 9a2 2 0 0 1 4 0c0 1.5-2 2-2 3.5"/>', size);

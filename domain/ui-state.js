@@ -29,6 +29,8 @@ export const EXERCISES_ROUTE = '#/uebungen';
 export const BACKUP_ROUTE = '#/sicherung';
 export const WIZARD_ROUTE = '#/assistent';
 export const PROPOSAL_ROUTE = '#/assistent/vorschlag';
+// „Vier Wochen Hinhören“ (Spec 7-10).
+export const RESERVE_ROUTE = '#/hinhoeren';
 
 export const planRoute = (planId) => `#/plan/${encodeURIComponent(planId)}`;
 export const pickerRoute = (planId) => `${planRoute(planId)}/hinzufuegen`;
@@ -65,6 +67,7 @@ export function parseRoute(route) {
   if (route === COACH_ROUTE) return { screen: 'coach' };
   if (route === COACH_RUN_ROUTE) return { screen: 'coach-lauf' };
   if (route === PROPOSAL_ROUTE) return { screen: 'vorschlag' };
+  if (route === RESERVE_ROUTE) return { screen: 'hinhoeren' };
   if (typeof route === 'string') {
     const d = route.match(DAY_ROUTE_RE);
     if (d && decode(d[1])) return { screen: 'tag', trainingId: decode(d[1]), edit: Boolean(d[2]) };
@@ -103,7 +106,7 @@ export function normalizeRoute(hash, data) {
     if (parsed.screen === 'today-picker') return TODAY_PICKER_ROUTE;
     return parsed.screen === 'training' ? TRAINING_ROUTE : entryRoute(parsed.exerciseId);
   }
-  if (['kraft', 'uebungen', 'sicherung', 'assistent', 'vorschlag'].includes(parsed.screen)) return route;
+  if (['kraft', 'uebungen', 'sicherung', 'assistent', 'vorschlag', 'hinhoeren'].includes(parsed.screen)) return route;
   if (parsed.screen === 'coach-lauf') return COACH_RUN_ROUTE;
   if (parsed.screen === 'tag') {
     if (data && Array.isArray(data.trainings)) {
@@ -323,7 +326,14 @@ export function restoreUi(raw) {
   if (raw.coachExtras !== undefined) restored.coachExtras = raw.coachExtras !== false;
   if (raw.coachVoiceName !== undefined) restored.coachVoiceName = sanitizeVoiceName(raw.coachVoiceName);
   if (raw.coachMoreVoices !== undefined) restored.coachMoreVoices = raw.coachMoreVoices === true;
+  if (raw.reservePick !== undefined) restored.reservePick = sanitizeReservePick(raw.reservePick);
   return restored;
+}
+
+// Auswahl der zwei Übungen für „Vier Wochen Hinhören“ (nur Bildschirm): höchstens zwei verschiedene Kennungen.
+export function sanitizeReservePick(raw) {
+  const list = Array.isArray(raw) ? raw.filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 100) : [];
+  return [...new Set(list)].slice(-2);
 }
 
 // Name einer Stimme (gemerkt wie coachVoice); ob es sie auf dem Gerät gibt, entscheidet chooseVoiceName.
@@ -803,6 +813,39 @@ export const uiActions = Object.freeze({
         suggestion: sanitizeSuggestion(args.suggestion),
       },
     };
+  },
+  // Abfrage „Vier Wochen Hinhören“ nach dem Messsatz (statt der Bestätigung): Werte des Satzes, seine Kennung
+  // und ggf. der Vorschlag fürs nächste Mal. Schließt nicht von selbst; überlebt kein Neuladen (restoreUi).
+  'ui.showReserve'(ui, args = {}) {
+    if (!Number.isInteger(args.setNo) || args.setNo < 1) throw new TypeError('ui.showReserve braucht setNo');
+    if (typeof args.trainingId !== 'string' || !args.trainingId || typeof args.setId !== 'string' || !args.setId) {
+      throw new TypeError('ui.showReserve braucht trainingId und setId');
+    }
+    return {
+      ...ui,
+      overlay: {
+        kind: 'reserve',
+        setNo: args.setNo,
+        trainingId: args.trainingId,
+        setId: args.setId,
+        weight: numOrNull(args.weight),
+        reps: numOrNull(args.reps),
+        secs: numOrNull(args.secs),
+        suggestion: sanitizeSuggestion(args.suggestion),
+      },
+    };
+  },
+  // Übung für „Vier Wochen Hinhören“ an/aus; höchstens zwei, eine dritte ersetzt die zuerst gewählte.
+  'ui.toggleReservePick'(ui, args = {}) {
+    const id = args.exerciseId;
+    if (typeof id !== 'string' || !id) throw new TypeError('ui.toggleReservePick braucht exerciseId');
+    const cur = sanitizeReservePick(ui.reservePick);
+    const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2);
+    return { ...ui, reservePick: next };
+  },
+  // Nach dem Start der Messung: Auswahl leeren.
+  'ui.clearReservePick'(ui) {
+    return ui.reservePick && ui.reservePick.length ? { ...ui, reservePick: [] } : ui;
   },
   // Schließt die oberste Überlagerung; lag die Tastatur oder ein Dialog über einem Blatt, bleibt das Blatt.
   'ui.closeOverlay'(ui) {

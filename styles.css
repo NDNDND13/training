@@ -3691,3 +3691,181 @@ button.set-tile {
     height: 60px;
   }
 }
+
+/* „Vier Wochen Hinhören“ (Spec 7-10): Abfrage nach dem Messsatz, Bildschirm #/hinhoeren, Zeile auf „Start“.
+   Nur Schwarz, Weiß, Grau und Gelb; mindestens 20 px; die Abfrage passt bei 393 × 759 ohne Scrollen. */
+/* Mitte, solange alles passt; sonst scrollt die Abfrage (auto-Ränder statt justify-content: center,
+   damit oben nichts abgeschnitten wird). */
+.reserve {
+  justify-content: flex-start;
+  overflow-y: auto;
+}
+
+.reserve > :first-child {
+  margin-top: auto;
+}
+
+.reserve > :last-child {
+  margin-bottom: auto;
+}
+
+.reserve__check svg {
+  width: 64px;
+  height: 64px;
+}
+
+.reserve .toast__title {
+  margin-top: 0;
+}
+
+.reserve .toast__hint {
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--fs-button-small);
+}
+
+.reserve__question {
+  margin: var(--space-6) 0 var(--space-3);
+  font-size: var(--fs-button);
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.reserve__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 360px;
+}
+
+.reserve__plus {
+  height: 80px;
+  border: var(--border) solid var(--outline);
+  border-radius: var(--radius-lg);
+  background: var(--surface-control);
+  color: var(--ink-primary);
+  font-size: var(--fs-toast-title);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.reserve__more {
+  display: block;
+  font-size: var(--fs-button-small);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.reserve__plus:active {
+  border-color: var(--accent);
+  background: var(--surface-control-pressed);
+}
+
+.reserve__skip {
+  max-width: 360px;
+  margin-top: var(--space-5);
+}
+
+.reserve-how {
+  margin: 0 0 var(--space-4);
+  font-size: var(--fs-label);
+  line-height: var(--lh-body);
+  color: var(--ink-secondary);
+}
+
+.reserve-card {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-5);
+  border: var(--border) solid var(--outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.reserve-card--active {
+  border: 3px solid var(--accent);
+}
+
+.reserve-card p {
+  margin: 0;
+}
+
+.reserve-card__day {
+  font-size: var(--fs-metric);
+  font-weight: 800;
+}
+
+.reserve-card__ex,
+.reserve-card__count,
+.reserve-result__note,
+.reserve-ex,
+.reserve-result__line {
+  margin-top: var(--space-1);
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.reserve-card .reserve-result__big {
+  margin-top: var(--space-4);
+  font-size: var(--fs-strength-big);
+  font-weight: 800;
+  line-height: var(--lh-title);
+}
+
+.reserve-card .reserve-result__sentence {
+  margin-top: var(--space-4);
+  font-size: var(--fs-explain);
+  font-weight: 600;
+  line-height: var(--lh-body);
+}
+
+.reserve-dist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reserve-dist__row {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.reserve-dist__track {
+  height: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-control);
+  overflow: hidden;
+}
+
+.reserve-dist__bar {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--ink-secondary);
+}
+
+.reserve-dist__n {
+  text-align: right;
+}
+
+.reserve-pick-count {
+  margin: var(--space-4) 0 0;
+  font-size: var(--fs-label);
+  color: var(--ink-secondary);
+}
+
+.reserve-go {
+  margin-top: var(--space-3);
+}
+
+.reserve-end {
+  margin-top: var(--space-2);
+}

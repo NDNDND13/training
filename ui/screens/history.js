@@ -3,7 +3,10 @@
 
 import { historyMonths } from '../../domain/history.js';
 import { monthTitle, dayMonthShort } from '../../domain/dates.js';
-import { dayRoute } from '../../domain/ui-state.js';
+import { dayRoute, RESERVE_ROUTE } from '../../domain/ui-state.js';
+import { reserveRuns } from '../../domain/reserve.js';
+import { planCard } from './plan-card.js';
+import { iconEar } from '../icons.js';
 import { escapeHtml } from '../format.js';
 import { arrowHtml, arrowWord } from '../arrows.js';
 
@@ -19,11 +22,18 @@ export function weekCard(week) {
   return `<div class="week-card"><p class="week-card__kw">KW ${week.week}</p><ul class="week-card__rows">${week.rows.map(dayRow).join('')}</ul></div>`;
 }
 
+// „Vier Wochen Hinhören“ (Spec 7-10): Ergebnisse bleiben über den Verlauf erreichbar, sobald es einen Lauf gibt.
+function reserveRow(view) {
+  if (!reserveRuns(view.data).length) return '';
+  const row = planCard({ icon: iconEar(), name: 'Vier Wochen Hinhören', sub: 'Ergebnisse', right: '›', action: { action: 'ui.navigate', route: RESERVE_ROUTE } });
+  return `<div class="card-list card-list--spaced reserve-row">${row}</div>`;
+}
+
 // `trend` wird von Story 3.3 eingesetzt (Kraft-Entwicklung).
 export function render(view, { trend = '' } = {}) {
   const months = historyMonths(view.data);
   const head = `<h1 class="title" id="screen-title">Verlauf</h1>`;
-  if (!months.length) return `<section class="screen" aria-labelledby="screen-title">${head}<p class="placeholder">Noch keine Trainings.</p></section>`;
+  if (!months.length) return `<section class="screen" aria-labelledby="screen-title">${head}<p class="placeholder">Noch keine Trainings.</p>${reserveRow(view)}</section>`;
   const body = months
     .map(
       (m) =>
@@ -32,5 +42,5 @@ export function render(view, { trend = '' } = {}) {
         `</div><div class="card-list">${m.weeks.map(weekCard).join('')}</div>`
     )
     .join('');
-  return `<section class="screen history" aria-labelledby="screen-title">${head}${trend}${body}</section>`;
+  return `<section class="screen history" aria-labelledby="screen-title">${head}${trend}${body}${reserveRow(view)}</section>`;
 }

@@ -22,6 +22,7 @@ import { coachView } from './ui/screens/coach.js';
 import { adoptionArgs } from './ui/screens/plan-wizard.js';
 import { shareOrDownload, pickFileText } from './shell/backup-file.js';
 import { makeBackup, backupFileName, parseBackup } from './domain/backup.js';
+import { afterSetOverlay, reserveArgsFromDataset } from './domain/reserve.js';
 
 // Dauer der Bestätigung nach „Satz fertig ✓“.
 const TOAST_MS = 1500;
@@ -126,7 +127,7 @@ let saving = false;
 let toastTimer = null;
 async function saveCurrentSet() {
   let { data, ui } = store.getState();
-  if (saving || (ui.overlay && ui.overlay.kind === 'toast')) return;
+  if (saving || (ui.overlay && (ui.overlay.kind === 'toast' || ui.overlay.kind === 'reserve'))) return;
   let draft = ui.entry;
   const parsed = parseRoute(ui.route);
   if (!draft || parsed.screen !== 'entry' || draft.exerciseId !== parsed.exerciseId) return;
@@ -149,11 +150,22 @@ async function saveCurrentSet() {
   };
   saving = true;
   try {
-    const ok = await store.dispatch('saveSet', { id: newId(), trainingId: training.id, exerciseId: draft.exerciseId, setNo, ...set });
+    const setId = newId();
+    const ok = await store.dispatch('saveSet', { id: setId, trainingId: training.id, exerciseId: draft.exerciseId, setNo, ...set });
     if (!ok) return;
     // Nach dem Satz mit der Nummer der Ziel-Sätze: Vorschlag fürs nächste Mal (AD-14).
     const hint = setNo === goal.sets ? nextTimeHint(store.getState().data, training.id, draft.exerciseId, goal.mode) : null;
-    await store.dispatch('ui.showToast', { setNo, ...set, suggestion: hint });
+    // „Vier Wochen Hinhören“: Am Messsatz kommt statt Bestätigung und Timer die Abfrage +0 … +5 (ohne Auto-Schließen).
+    const next = afterSetOverlay({ data: store.getState().data, trainingId: training.id, exerciseId: draft.exerciseId, setNo, setId, set, hint, catalog, now: now() });
+    if (next.action === 'ui.showReserve') {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+      await store.dispatch('ui.showReserve', next.args);
+      await openEntry(draft.exerciseId);
+      await store.dispatch('ui.stopTimer');
+      return;
+    }
+    await store.dispatch('ui.showToast', next.args);
     await openEntry(draft.exerciseId);
     // Pause startet automatisch, außer nach dem letzten Ziel-Satz (Story 2.4).
     const after = store.getState();
@@ -394,6 +406,10 @@ const CONFIRMS = {
     await store.dispatch('ui.resetTraining');
     await navigate(balanceRoute(training.id));
   },
+  async 'reserve-end'(o) {
+    await store.dispatch('endReserveRun', { id: o.runId });
+    await store.dispatch('ui.closeAll');
+  },
   async 'delete-set'(o) {
     const { data, ui } = store.getState();
     const training = editTraining(data, o.under);
@@ -415,6 +431,20 @@ const CONFIRMS = {
     if (ok) await navigate(HISTORY_ROUTE);
   },
 };
+
+// „Vier Wochen starten“ mit den zwei gewählten Übungen; danach die Auswahl leeren. Doppeltipp startet nichts doppelt.
+let startingReserve = false;
+async function startReserveRun() {
+  if (startingReserve) return;
+  startingReserve = true;
+  try {
+    const picked = store.getState().ui.reservePick || [];
+    const ok = await store.dispatch('startReserveRun', { id: newId(), exerciseIds: [...picked] });
+    if (ok) await store.dispatch('ui.clearReservePick');
+  } finally {
+    startingReserve = false;
+  }
+}
 
 // Auswahl „+ Übung für heute“ (FR-6a): Übung ins laufende Training holen, dann gleich erfassen.
 async function addTodayExercise(exerciseId) {
@@ -752,6 +782,16 @@ const COMMANDS = {
   adjustGoalDirect: (args) => adjustGoalDirect(args),
   setMode: (args) => setMode(args),
   saveBackup: () => saveBackup(),
+  // Vier Wochen Hinhören (Spec 7-10): Angabe speichern und Abfrage schließen; Lauf starten.
+  // Nur schließen, wenn gespeichert wurde und der Knopf zur offenen Abfrage gehört; sonst bleibt sie offen.
+  recordReserve: async (args) => {
+    const o = store.getState().ui.overlay;
+    const r = reserveArgsFromDataset(args);
+    if (!o || o.kind !== 'reserve' || o.trainingId !== r.trainingId || o.setId !== r.setId) return;
+    const ok = await store.dispatch('recordReserve', r);
+    if (ok) await store.dispatch('ui.closeOverlay');
+  },
+  startReserveRun: () => startReserveRun(),
   loadBackup: (args, event) => loadBackup(args, event),
 };
 

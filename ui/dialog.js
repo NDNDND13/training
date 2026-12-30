@@ -107,6 +107,12 @@ const DIALOGS = {
       danger: 'Training beenden',
     };
   },
+  'reserve-end': () => ({
+    title: 'Messung beenden?',
+    body: 'Es zählen die Sätze bis heute. Danach gibt es keine Abfrage mehr.',
+    safe: 'Weiter messen',
+    danger: 'Messung beenden',
+  }),
   'delete-set': (o) => ({
     title: `Satz ${o.setNo} löschen?`,
     body: 'Der Satz wird aus diesem Training entfernt.',

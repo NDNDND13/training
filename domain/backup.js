@@ -5,6 +5,7 @@ import { SCHEMA_VERSION } from './data.js';
 import { migrate } from './migrate.js';
 import { localDay, dayToMs } from './dates.js';
 import { validCorePlan } from './core-plan.js';
+import { validReserveRuns, validReserveCheck } from './reserve.js';
 
 export const BACKUP_FORMAT = 'trainings-app-sicherung';
 export const REMIND_DAYS = 7;
@@ -43,7 +44,8 @@ export function validShape(d) {
   const plansOk = d.plans.every(
     (p) => isObj(p) && isStr(p.id) && (p.kind === 'studio' || p.kind === 'home') && typeof p.name === 'string' && Array.isArray(p.exerciseIds)
   );
-  const setOk = (s) => isObj(s) && isStr(s.id) && isStr(s.exerciseId) && numOrNull(s.weight) && numOrNull(s.reps) && numOrNull(s.secs) && isNum(s.at);
+  const setOk = (s) => isObj(s) && isStr(s.id) && isStr(s.exerciseId) && numOrNull(s.weight) && numOrNull(s.reps) && numOrNull(s.secs) && isNum(s.at) &&
+    (s.reserveCheck === undefined || validReserveCheck(s.reserveCheck)); // Vier Wochen Hinhören: +0 … +5
   const trainingsOk = d.trainings.every(
     (t) =>
       isObj(t) && isStr(t.id) && typeof t.planName === 'string' && Array.isArray(t.exerciseIds) &&
@@ -66,7 +68,9 @@ export function validShape(d) {
       (d.settings.lastBackupAt === undefined || d.settings.lastBackupAt === null || isNum(d.settings.lastBackupAt)));
   // Fortschritt im 4-Wochen-Core-Plan (seit 0.41.1, wahlweise): Stufe, Woche, Einheiten, Verlauf mit Bereichen.
   const corePlanOk = validCorePlan(d.corePlan);
-  return plansOk && trainingsOk && checksOk && goalsOk && exercisesOk && settingsOk && corePlanOk;
+  // Läufe von „Vier Wochen Hinhören“ (seit 0.46.0, wahlweise).
+  const reserveOk = validReserveRuns(d.reserveRuns);
+  return plansOk && trainingsOk && checksOk && goalsOk && exercisesOk && settingsOk && corePlanOk && reserveOk;
 }
 
 // Liest den Text einer Datei: { ok: true, exportedAt, data, summary } oder { ok: false, reason: 'invalid'|'newer' }.

@@ -21,6 +21,7 @@ import * as planWizard from './screens/plan-wizard.js';
 import * as coachScreen from './screens/coach.js';
 import * as todayPicker from './screens/today-picker.js';
 import * as exerciseSettingsScreen from './screens/exercise-settings.js';
+import * as reserveScreen from './screens/hinhoeren.js';
 import { runningTraining } from '../domain/training.js';
 
 function screenFor(view, route) {
@@ -36,6 +37,7 @@ function screenFor(view, route) {
   if (parsed.screen === 'coach') return coachScreen.render(view);
   if (parsed.screen === 'coach-lauf') return coachScreen.renderRun(view);
   if (parsed.screen === 'vorschlag') return planWizard.renderProposal(view);
+  if (parsed.screen === 'hinhoeren') return reserveScreen.render(view);
   if (parsed.screen === 'uebung') return exerciseSettingsScreen.render(view, { exerciseId: parsed.exerciseId });
   if (parsed.screen === 'heim') {
     const plan = view.data.plans.find((p) => p.id === parsed.planId);
